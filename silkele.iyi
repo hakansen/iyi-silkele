@@ -1,0 +1,87 @@
+# Finds the folders of old projects that a build makes again, and moves them to the Recycle Bin.
+#
+#     iyi build --release silkele.iyi -o Silkele.exe
+#
+# A folder or a drive as the argument is looked through at once.
+
+module silkele
+
+import std/file::{File}
+import github.com/tuntii/kilim
+import github.com/tuntii/kilim/kilim/event::{Key}
+import app/recycle::{recycle}
+import app/scan::{Stop, Progress, scan}
+import app/screen::{Screen, Job, News, STYLE}
+import app/shell::{disk_of, show, set_icon}
+import app/skipped::{Skipped}
+import app/window_app::{console?}
+import github.com/hakansen/kilim-winlook/ui/windows::{use_segoe_ui, look_native}
+
+ICO = {{ read_file("#{__DIR__}/assets/silkele.ico") }}
+
+def main : Int32
+  console?
+  use_segoe_ui
+  jobs = Channel(Job).new(1)
+  stop = Stop.new
+  pick = -> { nil }
+  save = -> { nil }
+  skipped = Skipped.new("#{ENV["LOCALAPPDATA"]? || "."}\\Silkele\\atlananlar.txt")
+  screen = Screen.new(skipped, -> { pick.call }, -> { stop.ask }, -> { save.call }, ->(j : Job) { stop.clear; jobs.send(j); nil })
+  win = Kilim.window("Silkele", 1040, 680, screen.root, show: false)
+  screen.ui = win.ui
+  look_native(win, 1040, 680, STYLE)
+  set_icon(win, ICO)
+  win.min_size = {820, 560}
+  pick = -> do
+    win.open_folder(title: "Taranacak klasör ya da disk", folder: screen.root_folder) { |p| screen.scan(p) }
+    nil
+  end
+  save = -> do
+    win.save_file("silkele-raporu.html", title: "Raporu kaydet", types: {"Web sayfası" => ["html"]}) do |p|
+      if File.write?(p, screen.page).nil?
+        show(p)
+      else
+        Kilim.toast(win.ui, "Rapor kaydedilemedi: #{p}", bad: true, close_text: "Kapat")
+      end
+      nil
+    end
+    nil
+  end
+  news = win.inbox(News) { |n| screen.hear(n); nil }
+  win.every(33) { screen.panel.tick }
+  win.shortcut(Key::O) { pick.call }
+  win.shortcut(Key::F) { win.ui.focus(screen.search) }
+  win.shortcut(Key::F5, primary: false) { screen.again }
+  win.show
+  group do |g|
+    g.spawn(unit: :new) do
+      loop do
+        case j = jobs.receive
+        in Job
+          j.move.each { |f| news.send(News.new(f, recycle(f))) unless stop.asked? }
+          unless j.root.empty?
+            if d = disk_of(j.root)
+              news.send(News.new(disk: d))
+            end
+            scan(j.root, stop, ->(p : Progress) { news.send(News.new(progress: p)); nil }) { |f| news.send(News.new(f)); nil }
+          end
+          news.send(News.new)
+        in ChannelClosed then break
+        in Cancelled     then break
+        end
+      end
+      nil
+    end
+    if folder = Program.args[0]?
+      screen.scan(folder)
+    end
+    win.run
+    # What is under way ends after the folder it is at.
+    stop.ask
+    g.cancel_children
+  end
+  0
+end
+
+exit main

@@ -1,0 +1,383 @@
+# The window: the folders found on the left, the live panel on the right.
+
+module app/screen
+
+import std/list::{List}
+import std/time::{Time}
+import github.com/tuntii/kilim
+import github.com/tuntii/kilim/kilim/button::{Button}
+import github.com/tuntii/kilim/kilim/label::{Label}
+import github.com/tuntii/kilim/kilim/menu::{MenuItem}
+import github.com/tuntii/kilim/kilim/widget::{Widget, Context}
+import app/about::{VERSION, SITE, REPO, IYI, KILIM, WINLOOK}
+import app/github_button::{GithubButton}
+import app/live_panel::{LivePanel}
+import app/project_list::{ProjectList}
+import app/recycle::{Moved}
+import app/report::{report}
+import app/scan::{Found, Progress}
+import app/shell::{Disk, BIN, show}
+import app/skipped::{Skipped}
+import app/words::{total, size_text, age_days, by_kind, name_of, middle_cut}
+import github.com/hakansen/kilim-winlook/ui/button::{button, ButtonVariant}
+import github.com/hakansen/kilim-winlook/ui/dialog::{dialog}
+import github.com/hakansen/kilim-winlook/ui/icon::{icon_button, search_box, SearchBox, INFO}
+
+OLD_DAYS = 90
+LARGE = 1_073_741_824_i64
+
+# Work for the other thread: a folder to look through, or folders to move to the bin.
+pub struct Job
+  getter root : String
+  getter move : List(Found)
+
+  def initialize(@root : String, move : Array(Found) = [] of Found)
+    @move = List(Found).new(move)
+  end
+end
+
+# What the other thread says; one of these is set. With none the job is over.
+pub struct News
+  getter found : Found?
+  # How it went for a folder that was to be moved.
+  getter moved : Moved?
+  getter progress : Progress?
+  getter disk : Disk?
+
+  def initialize(@found : Found? = nil, @moved : Moved? = nil, @progress : Progress? = nil, @disk : Disk? = nil)
+  end
+end
+
+pub enum View
+  All
+  Old
+  Large
+end
+
+pub class Screen
+  # Set once the window exists; dialogs need it.
+  property ui : Context? = nil
+  getter list : ProjectList = ProjectList.new
+  getter panel : LivePanel = LivePanel.new
+  getter search : SearchBox
+  getter status : Label
+  getter picked : Label
+  getter move_button : Button
+  @pick : Button
+  @again : Button
+  @halt : Button
+  @report : Button
+  @left_alone : Button
+  @tick_all : Button
+  getter all : Array(Found) = [] of Found
+  getter gone : Array(Found) = [] of Found
+  getter root_folder : String = ""
+  getter ticked : Hash(String, Bool) = {} of String => Bool
+  getter view : View = View::All
+  @shown : Array(Found) = [] of Found
+  @busy : String = ""
+  @kept : Array(String) = [] of String
+  @moved_now : Int64 = 0_i64
+  @views : Array(Tuple(View, Button)) = [] of Tuple(View, Button)
+
+  def initialize(@skipped : Skipped, on_pick : -> Nil, on_halt : -> Nil, on_report : -> Nil, @on_job : Job -> Nil)
+    @status = Kilim.label("", muted: true)
+    @picked = Kilim.label("", muted: true)
+    @search = search_box("Ara")
+    @pick = button("Klasör ya da disk seç", ButtonVariant::Primary) { on_pick.call }
+    @again = button("Yeniden tara", ButtonVariant::Outline, disabled: true) { nil }
+    @halt = button("Durdur", ButtonVariant::Outline, disabled: true) { on_halt.call }
+    @report = button("Rapor oluştur", ButtonVariant::Outline, disabled: true) { on_report.call }
+    @left_alone = button("", ButtonVariant::Ghost, small: true) { nil }
+    @tick_all = button("Görünenleri seç", ButtonVariant::Ghost, small: true) { nil }
+    @move_button = button("Seçilenleri taşı", ButtonVariant::Primary, disabled: true) { nil }
+    # Every field has to be there before a block may use this object.
+    @again.on_click = -> { again }
+    @left_alone.on_click = -> { tell_skipped }
+    @tick_all.on_click = -> { tick_shown }
+    @move_button.on_click = -> { ask(chosen) }
+    [{View::All, "Tümü"}, {View::Old, "Eskiler (3 ay+)"}, {View::Large, "1 GB üstü"}].each do |v, name|
+      @views << {v, button(name, ButtonVariant::Ghost, small: true) { look(v) }}
+    end
+    @search.on_change = ->(s : String) { apply }
+    @list.on_tick = ->(path : String) { tick(path) }
+    @list.on_open = ->(path : String) { open(path) }
+    @list.menu = Kilim.menu { menu_rows }
+    apply
+  end
+
+  pub def root : Widget
+    filters = [] of Widget
+    @views.each { |v, b| filters << b }
+    filters << @left_alone
+    filters << Kilim.row(sizing: Kilim.fill)
+    filters << @tick_all
+    left = Kilim.column([
+      Kilim.row(filters, spacing: 4, style: "padding 0 10 8 10"),
+      Kilim.scroll(@list),
+      Kilim.row([Kilim.row(sizing: Kilim.fill), @picked, @move_button] of Widget, spacing: 12, classes: "action-bar"),
+    ] of Widget, sizing: Kilim.fill)
+    bar = [@status, Kilim.row(sizing: Kilim.fill)] of Widget
+    bar << Kilim.label("Sürüm #{VERSION}", muted: true)
+    bar << link("Geliştirici", SITE)
+    bar << GithubButton.new("GitHub: #{REPO}", -> { browse(REPO) })
+    Kilim.column([
+      Kilim.row([@pick, @again, @halt, @report, @search, icon_button(INFO, "Hakkında") { about }] of Widget, spacing: 6, style: "padding 10"),
+      Kilim.row([left, @panel] of Widget, sizing: Kilim.fill, style: "gap 0"),
+      Kilim.row(bar, classes: "status-bar", style: "gap 2"),
+    ] of Widget, style: "gap 0")
+  end
+
+  def link(what : String, address : String) : Button
+    b = button(address, ButtonVariant::Ghost) { browse(address) }
+    b.add_class("link")
+    b.spoken_name = "#{what}: #{address}"
+    b
+  end
+
+  def browse(address : String) : Nil
+    if ui = @ui
+      ui.open_url("https://#{address}")
+    end
+  end
+
+  pub def about : Nil
+    return unless ui = @ui
+    rows = [{"Geliştirici", SITE}, {"Kaynak kod", REPO}, {"Dil", IYI}, {"Arayüz", KILIM}, {"Görünüm", WINLOOK}].map do |what, address|
+      title = Kilim.label(what, muted: true)
+      title.sizing = Kilim.fixed(80)
+      Kilim.row([title, link(what, address)] of Widget).as(Widget)
+    end
+    d = dialog(ui, "Silkele #{VERSION}", [Kilim.column(rows, spacing: 6)] of Widget, description: "Eski projelerde kalan, yeniden üretilebilen klasörleri bulur ve Geri Dönüşüm Kutusu'na taşır. iyi diliyle, kilim arayüz kitaplığı kullanılarak yazıldı. Açık kaynak, MIT lisanslı.", action: "Tamam", cancel: "", width: 380_f32) { true }
+    ui.focus(d.action)
+  end
+
+  def now_ms : Int64
+    Time.monotonic_nanoseconds.to_i64 // 1_000_000
+  end
+
+  pub def scan(folder : String) : Nil
+    return unless @busy.empty?
+    @root_folder = folder
+    @all = [] of Found
+    @gone = [] of Found
+    @ticked = {} of String => Bool
+    @panel.begin(folder, now_ms)
+    begin_job("Taranıyor", Job.new(folder))
+  end
+
+  pub def again : Nil
+    scan(@root_folder) unless @root_folder.empty?
+  end
+
+  def move(list : Array(Found)) : Nil
+    return if list.empty? || !@busy.empty?
+    @kept = [] of String
+    @moved_now = 0_i64
+    begin_job("Taşınıyor", Job.new("", list))
+  end
+
+  def begin_job(what : String, job : Job) : Nil
+    @busy = what
+    apply
+    @on_job.call(job)
+  end
+
+  pub def hear(n : News) : Nil
+    if d = n.disk
+      @panel.disk = d
+    elsif p = n.progress
+      # The list is sorted anew here and not for each folder.
+      @panel.step(p, now_ms)
+      apply
+    elsif f = n.found
+      m = n.moved
+      m ? heard_moved(f, m) : (@all << f)
+    else
+      over
+    end
+  end
+
+  def heard_moved(f : Found, m : Moved) : Nil
+    case m
+    when Moved::Done, Moved::Changed
+      @all = @all.reject { |x| x.path == f.path }
+      @ticked.delete(f.path)
+      if m == Moved::Done
+        @gone << f
+        @moved_now += f.size
+        @panel.moved = total(@gone)
+      end
+    when Moved::NoBin then @kept << "#{f.path}: bu sürücünün Geri Dönüşüm Kutusu yok"
+    else                   @kept << "#{f.path}: taşınamadı, içindeki bir dosya açık olabilir"
+    end
+    apply
+  end
+
+  def over : Nil
+    was = @busy
+    @busy = ""
+    apply
+    @panel.finish if was == "Taranıyor"
+    return unless ui = @ui
+    if was == "Taşınıyor" && @moved_now > 0
+      Kilim.toast(ui, "#{size_text(@moved_now)} Geri Dönüşüm Kutusu'na taşındı", "Kutuyu aç", close_text: "Kapat") { open(BIN) }
+    end
+    tell_kept(ui) unless @kept.empty?
+  end
+
+  def tell_kept(ui : Context) : Nil
+    lines = @kept.first(5)
+    lines << "ve #{@kept.size - 5} klasör daha" if @kept.size > 5
+    @kept = [] of String
+    dialog(ui, "Yerinde kalanlar", description: lines.join("\n\n"), action: "Tamam", cancel: "", width: 420_f32) { true }
+  end
+
+  # All found but those of projects to be left alone.
+  pub def usable : Array(Found)
+    @all.reject { |f| @skipped.has?(f.project) }
+  end
+
+  # What is ticked and on the screen: nothing goes that is not seen.
+  pub def chosen : Array(Found)
+    @shown.select { |f| @ticked.has_key?(f.path) }
+  end
+
+  pub def look(v : View) : Nil
+    @view = v
+    apply
+  end
+
+  pub def apply : Nil
+    now = Time.utc.to_unix
+    q = @search.text.strip.downcase
+    mine = usable
+    view = @view
+    @shown = mine.select do |f|
+      fits = case view
+             when View::Old   then (d = age_days(f, now)) ? d >= OLD_DAYS : false
+             when View::Large then f.size >= LARGE
+             else                  true
+             end
+      fits && (q.empty? || "#{f.path} #{f.kind}".downcase.includes?(q))
+    end
+    @shown = @shown.sorted { |a, b| b.size <=> a.size }
+    @list.empty_text = nothing(mine)
+    @list.fill(@shown, @ticked, now)
+    @panel.fill(total(mine), by_kind(mine).map { |k, l| {k, total(l)} })
+    controls(mine)
+  end
+
+  def controls(mine : Array(Found)) : Nil
+    idle = @busy.empty?
+    @pick.disabled = !idle
+    @again.disabled = !idle || @root_folder.empty?
+    @halt.disabled = idle
+    @report.disabled = !idle || (mine.empty? && @gone.empty?)
+    @views.each do |v, b|
+      v == @view ? b.add_class("on") : b.remove_class("on")
+    end
+    @left_alone.visible = !@skipped.paths.empty?
+    @left_alone.text = "Atlananlar (#{@skipped.paths.size})"
+    picked = chosen
+    @tick_all.text = !@shown.empty? && picked.size == @shown.size ? "Seçimi kaldır" : "Görünenleri seç"
+    @tick_all.disabled = @shown.empty?
+    @move_button.disabled = !idle || picked.empty?
+    @move_button.text = picked.empty? ? "Seçilenleri taşı" : "Seçilenleri taşı  ·  #{size_text(total(picked))}"
+    counts = @shown.size == mine.size ? "#{mine.size} klasör" : "#{mine.size} klasörden #{@shown.size} tanesi görünüyor"
+    @picked.text = picked.empty? ? "" : "#{picked.size} klasör seçili"
+    where = @busy == "Taranıyor" ? middle_cut(@panel.progress.folder, 60) : ""
+    @status.text = idle ? counts : "#{@busy}…  #{counts}#{where.empty? ? "" : "  ·  #{where}"}"
+  end
+
+  def nothing(mine : Array(Found)) : String
+    return "Taranıyor…" if !@busy.empty? && mine.empty?
+    return "Projelerinin durduğu klasörü ya da bir diski seç" if @root_folder.empty?
+    mine.empty? ? "Açılabilecek yer yok" : "Bu süzgece uyan klasör yok"
+  end
+
+  pub def tick(path : String) : Nil
+    @ticked.has_key?(path) ? @ticked.delete(path) : (@ticked[path] = true)
+    apply
+  end
+
+  pub def tick_shown : Nil
+    all = chosen.size == @shown.size
+    @shown.each { |f| all ? @ticked.delete(f.path) : (@ticked[f.path] = true) }
+    apply
+  end
+
+  def menu_rows : Array(MenuItem)
+    return [] of MenuItem unless f = @list.chosen
+    [
+      Kilim.menu_item("Klasörü aç", -> { open(f.path) }, "Enter"),
+      Kilim.menu_item("Projeyi aç", -> { open(f.project) }),
+      Kilim.menu_item("Yolu kopyala", -> { copy(f.path) }),
+      Kilim.menu_separator,
+      Kilim.menu_item("Bu projeyi hep atla", -> { skip(f.project) }),
+    ]
+  end
+
+  def open(path : String) : Nil
+    return if show(path)
+    if ui = @ui
+      Kilim.toast(ui, "Açılamadı: #{path}", bad: true, close_text: "Kapat")
+    end
+  end
+
+  def copy(text : String) : Nil
+    if ui = @ui
+      ui.clipboard.set(text)
+    end
+  end
+
+  pub def skip(project : String) : Nil
+    saved = @skipped.add(project)
+    @all.each { |f| @ticked.delete(f.path) if f.project == project }
+    apply
+    return unless ui = @ui
+    Kilim.toast(ui, "#{name_of(project)} artık atlanıyor#{saved ? "" : " (kaydedilemedi)"}", "Geri al", close_text: "Kapat") do
+      @skipped.remove(project)
+      apply
+    end
+  end
+
+  def tell_skipped : Nil
+    return unless ui = @ui
+    lines = @skipped.paths.first(10)
+    lines << "ve #{@skipped.paths.size - 10} proje daha" if @skipped.paths.size > 10
+    dialog(ui, "Atlanan projeler", description: lines.join("\n"), action: "Hepsini geri getir", cancel: "Kapat", width: 420_f32) do
+      @skipped.clear
+      apply
+      true
+    end
+  end
+
+  def ask(list : Array(Found)) : Nil
+    return unless (ui = @ui) && !list.empty? && @busy.empty?
+    what = list.size == 1 ? list[0].path : "#{list.size} klasör"
+    dialog(ui, "Geri Dönüşüm Kutusu'na taşı", description: "#{what}\n#{size_text(total(list))}\n\nYer, kutuyu boşaltınca açılır. Projeyi yeniden derleyince ya da paketlerini kurunca klasör geri gelir.", action: "Taşı", cancel: "Vazgeç", destructive: true, width: 420_f32) do
+      move(list)
+      true
+    end
+  end
+
+  pub def page : String
+    report(@root_folder, @panel.progress.bytes, @panel.disk, usable, @gone, Time.utc.to_unix, Time.local.to_s("%d.%m.%Y %H:%M"))
+  end
+end
+
+pub STYLE = <<-CSS
+  button.on
+    background row-selected
+
+  row.action-bar
+    padding 8 10
+    border-width 1 0 0 0
+    border-color line
+
+  button.link
+    height 18
+    padding 0 5
+    color accent
+  CSS

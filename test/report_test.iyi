@@ -1,0 +1,51 @@
+module test/report_test
+
+import std/file::{File}
+import std/process::{Process}
+import github.com/tuntii/kilim/kilim/testing::{expect, expect_eq}
+import app/report::{report, link, escape}
+import app/scan::{Found}
+import app/shell::{Disk, disk_of}
+import app/skipped::{Skipped}
+import app/words::{size_text, count_text, age_text, middle_cut}
+
+test "sizes, counts and ages" do
+  expect_eq [0_i64, 1023_i64, 1024_i64, 10_240_i64, 4_617_089_843_i64].map { |n| size_text(n) }, ["0 B", "1023 B", "1,0 KB", "10 KB", "4,2 GB"], "sizes"
+  expect_eq [7_i64, 999_i64, 1000_i64, 1_234_567_i64].map { |n| count_text(n) }, ["7", "999", "1.000", "1.234.567"], "counts"
+  expect_eq [-1_i64, 1_i64, 31_i64, 364_i64, 800_i64].map { |n| age_text(n) }, ["bugün", "1 gün önce", "1 ay önce", "12 ay önce", "2 yıl önce"], "ages"
+end
+
+test "a long path without its middle" do
+  expect_eq middle_cut("D:\\a\\b", 20), "D:\\a\\b", "short"
+  expect_eq middle_cut("D:\\work\\web\\node_modules\\left\\pad", 24), "D:\\work\\…\\left\\pad", "cut"
+end
+
+test "links and names in the report" do
+  expect_eq link("D:\\a b\\ş#1"), "file:///D:/a%20b/%C5%9F%231", "a link"
+  expect_eq link("\\\\nas\\x"), "file://nas/x", "a network one"
+  expect_eq escape("<a \"b\" & 'c'>"), "&lt;a &quot;b&quot; &amp; &#39;c&#39;&gt;", "escaped"
+  f = Found.new("D:\\p\\<b>x", "node_modules", "Node.js", 2048_i64, 0_i64)
+  gone = Found.new("D:\\p\\old", "target", "Rust", 1024_i64, 0_i64)
+  html = report("D:\\p", 4096_i64, Disk.new(100_000_i64, 50_000_i64), [f], [gone], 0_i64, "30.12.2026")
+  expect html.includes?("href=\"file:///D:/p/%3Cb%3Ex/node_modules\""), "links to the folder"
+  expect !html.includes?("<b>x"), "a name is no markup"
+  expect html.includes?("file:///D:/p/old/target"), "what was moved is in it"
+  expect html.includes?("https://hakan.sen.com.tr") && html.includes?("https://github.com/hakansen/iyi-silkele"), "who made it"
+end
+
+test "the disk" do
+  d = disk_of(ENV["TEMP"]? || "C:\\")
+  expect !d.nil? && d.total > d.free && d.free > 0, "its sizes"
+  expect disk_of("Q:\\no such").nil?, "none"
+end
+
+test "projects left alone are kept" do
+  file = "#{ENV["TEMP"]? || "."}\\silkele-skip-#{Process.pid}.txt"
+  s = Skipped.new(file)
+  expect s.add("D:\\Şirket\\Web") && s.add("D:\\b"), "saved"
+  expect s.has?("d:\\Şirket\\web"), "in either case"
+  expect_eq Skipped.new(file).paths, ["D:\\Şirket\\Web", "D:\\b"], "read again"
+  s.remove("D:\\B")
+  expect_eq Skipped.new(file).paths, ["D:\\Şirket\\Web"], "one taken out"
+  File.delete(file)
+end

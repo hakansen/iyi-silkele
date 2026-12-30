@@ -1,0 +1,111 @@
+module test/scan_test
+
+import std/text
+import std/dir::{Dir}
+import std/file::{File}
+import std/file_utils
+import std/process::{Process}
+import github.com/tuntii/kilim/kilim/testing::{expect, expect_eq}
+import app/scan::{Found, Stop, scan, still?}
+import app/recycle::{Moved, recycle, bin?}
+
+def put(root : String, path : String, text : String = "x") : Nil
+  full = "#{root}\\#{path}"
+  Dir.mkdir_p(File.dirname(full))
+  File.write(full, text)
+end
+
+def fresh(name : String) : String
+  "#{ENV["TEMP"]? || "."}\\silkele-#{name}-#{Process.pid}"
+end
+
+def all(root : String) : Array(String)
+  list = [] of String
+  scan(root, Stop.new) { |f| list << "#{f.path.partition(root)[2]} #{f.kind} #{f.size}"; nil }
+  list.sorted
+end
+
+def clear(root : String) : Nil
+  Process.run("cmd", ["/c", "rmdir", "/s", "/q", root])
+end
+
+test "finds what a build makes again, and nothing else" do
+  root = fresh("scan")
+  put(root, "web\\package.json")
+  put(root, "web\\node_modules\\a\\package.json", "12345")
+  put(root, "web\\node_modules\\a\\node_modules\\b.js", "123")
+  put(root, "web\\packages\\ui\\package.json")
+  put(root, "web\\packages\\ui\\node_modules\\c.js", "1234")
+  put(root, "loose\\node_modules\\a.js")
+  put(root, "crate\\Cargo.toml")
+  put(root, "crate\\target\\debug\\x.exe", "1234567")
+  put(root, "photos\\target\\x.jpg")
+  put(root, "new\\App.csproj")
+  put(root, "new\\bin\\App.dll", "12")
+  put(root, "new\\obj\\project.assets.json", "1")
+  put(root, "old\\App.csproj")
+  put(root, "old\\bin\\ThirdParty.dll")
+  put(root, "py\\requirements.txt")
+  put(root, "py\\.venv\\pyvenv.cfg", "1")
+  put(root, "nolist\\venv\\pyvenv.cfg")
+  put(root, "AppData\\editor\\package.json")
+  put(root, "AppData\\editor\\node_modules\\a.js")
+  put(root, ".vscode\\ext\\package.json")
+  put(root, ".vscode\\ext\\node_modules\\a.js")
+  found = all(root)
+  clear(root)
+  expect_eq found, [
+    "\\crate\\target Rust 7",
+    "\\new\\bin .NET 2",
+    "\\new\\obj .NET 1",
+    "\\py\\.venv Python 1",
+    "\\web\\node_modules Node.js 8",
+    "\\web\\packages\\ui\\node_modules Node.js 4",
+  ], "the folders with their kind and size"
+end
+
+test "does not go through a junction" do
+  root = fresh("link")
+  put(root, "away\\big.js", "1234567890")
+  put(root, "web\\package.json")
+  put(root, "web\\node_modules\\a.js", "123")
+  Process.run("cmd", ["/c", "mklink", "/j", "#{root}\\web\\node_modules\\linked", "#{root}\\away"])
+  put(root, "other\\package.json")
+  Process.run("cmd", ["/c", "mklink", "/j", "#{root}\\other\\node_modules", "#{root}\\away"])
+  linked = Dir.exists?("#{root}\\other\\node_modules")
+  found = all(root)
+  clear(root)
+  expect linked, "the junction was made"
+  expect_eq found, ["\\web\\node_modules Node.js 3"], "its files are not counted, and a linked folder is not listed"
+end
+
+test "a scan that was stopped finds nothing more" do
+  root = fresh("stop")
+  put(root, "web\\package.json")
+  put(root, "web\\node_modules\\a.js")
+  stop = Stop.new
+  stop.ask
+  n = 0
+  scan(root, stop) { |f| n += 1; nil }
+  clear(root)
+  expect_eq n, 0, "none"
+end
+
+test "moves a folder to the bin only while it is what it was" do
+  root = fresh("bin")
+  put(root, "web\\package.json")
+  put(root, "web\\node_modules\\a.js")
+  list = [] of Found
+  scan(root, Stop.new) { |f| list << f; nil }
+  expect_eq list.size, 1, "one found"
+  f = list[0]
+  File.rename("#{root}\\web\\package.json", "#{root}\\web\\x.json")
+  expect_eq recycle(f), Moved::Changed, "no project any more"
+  expect File.exists?("#{root}\\web\\node_modules\\a.js"), "so it stays"
+  File.rename("#{root}\\web\\x.json", "#{root}\\web\\package.json")
+  expect_eq recycle(f), Moved::Done, "moved"
+  expect !Dir.exists?(f.path) && File.exists?("#{root}\\web\\package.json"), "only that folder is gone"
+  expect_eq recycle(f), Moved::Changed, "a second time"
+  clear(root)
+  expect !bin?("\\\\server\\share\\x"), "no bin on the network"
+end

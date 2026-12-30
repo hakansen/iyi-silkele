@@ -1,0 +1,52 @@
+# The disk's size, and opening things in Windows' own programs. Windows only.
+
+@[Unsafe("calls Windows with raw pointers")]
+module app/shell
+
+import github.com/hakansen/kilim-winlook/ui/windows::{icon}
+import github.com/tuntii/kilim/kilim/win32::{wide}
+import github.com/tuntii/kilim/kilim/window::{Window}
+
+@[Link("kernel32")]
+lib LibDisk
+  fun GetDiskFreeSpaceExW(folder : UInt16*, mine : UInt64*, total : UInt64*, free : UInt64*) : Int32
+end
+
+@[Link("shell32")]
+lib LibShell
+  fun ShellExecuteW(window : Void*, verb : UInt16*, file : UInt16*, args : UInt16*, dir : UInt16*, show : Int32) : Void*
+end
+
+pub struct Disk
+  getter total : Int64
+  getter free : Int64
+
+  def initialize(@total : Int64, @free : Int64)
+  end
+end
+
+# The disk a folder is on; nil when Windows does not say.
+pub def disk_of(folder : String) : Disk?
+  mine = 0_u64
+  total = 0_u64
+  free = 0_u64
+  ok = LibDisk.GetDiskFreeSpaceExW(wide("#{folder.rstrip('\\')}\\").to_unsafe, pointerof(mine), pointerof(total), pointerof(free))
+  ok == 0 || total == 0 ? nil : Disk.new(total.to_i64, free.to_i64)
+end
+
+pub BIN = "shell:RecycleBinFolder"
+
+# A folder in Explorer, a page in the browser. False when Windows could not.
+pub def show(path : String) : Bool
+  none = Pointer(UInt16).new(0_u64)
+  LibShell.ShellExecuteW(Pointer(Void).new(0_u64), wide("open").to_unsafe, wide(path).to_unsafe, none, none, 1).address > 32
+end
+
+# The program's icon in the title bar and the taskbar.
+pub def set_icon(win : Window, ico : String) : Nil
+  scale = LibWin.GetDpiForWindow(win.handle) / 96_f32
+  {16, 32}.each_with_index do |size, i|
+    # WM_SETICON, small and large. Windows has them until the program ends.
+    LibWin.SendMessageW(win.handle, 0x80_u32, i.to_u64, icon(ico, (size * scale).round.to_i).address.to_i64)
+  end
+end

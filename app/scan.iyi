@@ -1,0 +1,415 @@
+# Finds the folders that a build or a package manager makes again: node_modules, target,
+# bin and obj, virtual environments. Windows only.
+
+@[Unsafe("reads what Windows says about files through raw pointers")]
+module app/scan
+
+import std/heap::{Heap}
+import std/list::{List}
+import std/text
+import std/time::{Time}
+import github.com/tuntii/kilim/kilim/win32::{wide, from_wide}
+
+@[Link("kernel32")]
+lib LibScan
+  fun FindFirstFileExW(name : UInt16*, level : Int32, data : Void*, search : Int32, filter : Void*, flags : UInt32) : Void*
+  fun FindNextFileW(handle : Void*, data : Void*) : Int32
+  fun FindClose(handle : Void*) : Int32
+  fun GetFileAttributesW(name : UInt16*) : Int32
+  fun CreateFileW(name : UInt16*, access : Int32, share : Int32, security : Void*, how : Int32, flags : Int32, template : Void*) : Void*
+  fun GetFileInformationByHandleEx(handle : Void*, kind : Int32, data : Void*, size : UInt32) : Int32
+  fun CloseHandle(handle : Void*) : Int32
+end
+
+DIRECTORY = 0x10_u32
+# A junction or a link: what is behind it belongs to somebody else.
+LINK = 0x400_u32
+
+# Programs, not projects, keep their node_modules in these. Folders that start with a dot
+# (.vscode, .git) are passed over as well.
+@[SafeReach("set before the first parallel task starts, then only read")]
+PASSED_OVER = [
+  "windows", "program files", "program files (x86)", "programdata", "appdata", "scoop",
+  "$recycle.bin", "system volume information",
+]
+
+struct Entry
+  getter name : String
+  getter attributes : UInt32
+  getter size : Int64
+  # 100 ns steps since 1601.
+  getter written : Int64
+  # Its record's number on the disk; 0 where the file system gives none.
+  getter record : Int64
+
+  def initialize(@name : String, @attributes : UInt32, @size : Int64, @written : Int64, @record : Int64 = 0_i64)
+  end
+
+  def folder? : Bool
+    (@attributes & DIRECTORY) != 0 && !link?
+  end
+
+  def link? : Bool
+    (@attributes & LINK) != 0
+  end
+end
+
+pub struct Found
+  # The project's folder, and the name of the folder in it that can go.
+  getter project : String
+  getter name : String
+  getter kind : String
+  getter size : Int64
+  # The newest file of the project outside such folders; 0 when it has none.
+  getter written : Int64
+
+  def initialize(@project : String, @name : String, @kind : String, @size : Int64, @written : Int64)
+  end
+
+  pub def path : String
+    "#{@project}\\#{@name}"
+  end
+end
+
+# Asked from another thread to end a scan early.
+pub class Stop
+  @asked : Atomic(Int32) = Atomic(Int32).new(0)
+
+  def initialize
+  end
+
+  pub def ask : Nil
+    @asked.set(1)
+  end
+
+  pub def clear : Nil
+    @asked.set(0)
+  end
+
+  pub def asked? : Bool
+    @asked.get == 1
+  end
+end
+
+# What kind of project makes this folder again, going by the files beside it; nil for a
+# folder that has to stay. `project` is looked into only where the names are not enough.
+def kind_of(name : String, beside : Array(String), project : String) : String?
+  has = ->(file : String) { beside.includes?(file) }
+  case name.downcase
+  when "node_modules", ".next"
+    has.call("package.json") ? "Node.js" : nil
+  when "target"
+    return "Rust" if has.call("cargo.toml")
+    has.call("pom.xml") ? "Maven" : nil
+  when "build", ".gradle"
+    has.call("build.gradle") || has.call("build.gradle.kts") ? "Gradle" : nil
+  when "bin", "obj"
+    return nil unless beside.any? { |f| f.ends_with?(".csproj") || f.ends_with?(".fsproj") || f.ends_with?(".vbproj") }
+    # Older projects keep libraries of others in bin, which no build brings back.
+    there?("#{project}\\obj\\project.assets.json") ? ".NET" : nil
+  when ".venv", "venv"
+    # Without a list of its packages nobody can fill it again.
+    return nil unless there?("#{project}\\#{name}\\pyvenv.cfg")
+    has.call("requirements.txt") || has.call("pyproject.toml") ? "Python" : nil
+  else nil
+  end
+end
+
+# Whether the folder still is what it was when it was found.
+pub def still?(f : Found) : Bool
+  a = attributes(f.path)
+  return false if a.nil? || (a & DIRECTORY) == 0 || (a & LINK) != 0
+  kind_of(f.name, files(entries(f.project)), f.project) == f.kind
+end
+
+# How far a scan is: what it has read, and the folder it is at.
+pub struct Progress
+  getter bytes : Int64
+  getter files : Int64
+  getter folder : String
+
+  def initialize(@bytes : Int64, @files : Int64, @folder : String)
+  end
+end
+
+TELL_EVERY_NS = 80_000_000_u64
+# Folders read at once, and how many are given out at most.
+READERS = 6
+WAITING = 48
+
+# A folder for a reader to list. Of one that can go only the size is of interest.
+struct Ask
+  getter id : Int32
+  getter path : String
+  getter goes : Bool
+
+  def initialize(@id : Int32, @path : String, @goes : Bool)
+  end
+end
+
+# What is in it. `kinds` are the folders in it that can go, and what kind they are.
+struct Seen
+  getter id : Int32
+  getter bytes : Int64
+  getter files : Int32
+  getter newest : Int64
+  # Names and records.
+  getter inner : List(Tuple(String, Int64))
+  getter kinds : List(Tuple(String, String, Int64))
+
+  def initialize(@id : Int32, @bytes : Int64, @files : Int32, @newest : Int64, inner : Array(Tuple(String, Int64)), kinds : Array(Tuple(String, String, Int64)))
+    @inner = List(Tuple(String, Int64)).new(inner)
+    @kinds = List(Tuple(String, String, Int64)).new(kinds)
+  end
+end
+
+def read(ask : Ask) : Seen
+  bytes = 0_i64
+  count = 0
+  newest = 0_i64
+  inner = [] of Tuple(String, Int64)
+  kinds = [] of Tuple(String, String, Int64)
+  all = entries(ask.path)
+  beside = ask.goes ? [] of String : files(all)
+  all.each do |e|
+    next if e.link?
+    if !e.folder?
+      bytes += e.size
+      count += 1
+      newest = e.written if e.written > newest
+    elsif ask.goes
+      inner << {e.name, e.record}
+    elsif kind = kind_of(e.name, beside, ask.path)
+      kinds << {e.name, kind, e.record}
+    elsif !e.name.starts_with?(".") && !PASSED_OVER.includes?(e.name.downcase)
+      inner << {e.name, e.record}
+    end
+  end
+  Seen.new(ask.id, bytes, count, newest, inner, kinds)
+end
+
+# A folder of which not everything below is known yet.
+class Node
+  getter up : Node?
+  getter path : String
+  getter goes : Bool
+  # Its place in the `kinds` of the folder above, for one that can go; or -1.
+  getter place : Int32
+  property left : Int32 = 0
+  property bytes : Int64 = 0_i64
+  property newest : Int64 = 0_i64
+  property kinds : List(Tuple(String, String, Int64)) = List(Tuple(String, String, Int64)).new([] of Tuple(String, String, Int64))
+  property sizes : Array(Int64) = [] of Int64
+
+  def initialize(@up : Node?, @path : String, @goes : Bool, @place : Int32 = -1)
+  end
+end
+
+# The folders still to be read. Those inside a folder that can go are read in the order of
+# their records, one way over the disk and then again from its start: the head of a hard
+# disk moves less. The others wait until those are done, the last one first, so that one
+# project after the other gets ready.
+class Queue
+  @ahead : Heap(Int64) = Heap(Int64).new
+  @behind : Heap(Int64) = Heap(Int64).new
+  @asks : Hash(Int64, Ask) = {} of Int64 => Ask
+  @at : Int64 = 0_i64
+  @others : Array(Ask) = [] of Ask
+
+  def initialize
+  end
+
+  def empty? : Bool
+    @asks.empty? && @others.empty?
+  end
+
+  def add(a : Ask, record : Int64) : Nil
+    if !a.goes || record == 0 || @asks.has_key?(record)
+      @others << a
+    else
+      @asks[record] = a
+      (record >= @at ? @ahead : @behind).push(record)
+    end
+  end
+
+  def next : Ask?
+    return @others.pop? if @asks.empty?
+    @ahead, @behind = @behind, @ahead if @ahead.empty?
+    @at = @ahead.pop
+    @asks.delete(@at)
+  end
+end
+
+class Walk
+  @bytes : Int64 = 0_i64
+  @files : Int64 = 0_i64
+  @told : UInt64 = 0_u64
+  @next : Int32 = 0
+  @nodes : Hash(Int32, Node) = {} of Int32 => Node
+  @todo : Queue = Queue.new
+
+  def initialize(@stop : Stop, @found : Found -> Nil, @tell : Progress -> Nil)
+  end
+
+  # Neither channel holds more than WAITING, so nobody waits to send.
+  def run(root : String, asks : Channel(Ask), seen : Channel(Seen)) : Nil
+    add(Node.new(nil, root, false), 0_i64)
+    out = 0
+    loop do
+      while out < WAITING && !@todo.empty? && !@stop.asked?
+        if a = @todo.next
+          asks.send(a)
+          out += 1
+        end
+      end
+      break if out == 0
+      s = seen.receive
+      break unless s.is_a?(Seen)
+      out -= 1
+      take(s) unless @stop.asked?
+    end
+    tell("")
+  end
+
+  def add(n : Node, record : Int64) : Nil
+    @next += 1
+    @nodes[@next] = n
+    @todo.add(Ask.new(@next, n.path, n.goes), record)
+  end
+
+  def take(s : Seen) : Nil
+    return unless n = @nodes.delete(s.id)
+    @bytes += s.bytes
+    @files += s.files
+    at(n.path)
+    n.bytes += s.bytes
+    n.newest = s.newest if s.newest > n.newest
+    n.kinds = s.kinds
+    n.left = s.inner.size + s.kinds.size
+    s.inner.each { |name, record| add(Node.new(n, "#{n.path}\\#{name}", n.goes), record) }
+    s.kinds.each_with_index do |k, i|
+      n.sizes << 0_i64
+      add(Node.new(n, "#{n.path}\\#{k[0]}", true, i), k[2])
+    end
+    done(n) if n.left == 0
+  end
+
+  # All of it is known; that may have been the last thing the one above waited for.
+  def done(n : Node) : Nil
+    loop do
+      n.kinds.each_with_index { |k, i| @found.call(Found.new(n.path, k[0], k[1], n.sizes[i], n.newest)) }
+      return unless up = n.up
+      if n.place >= 0
+        up.sizes[n.place] = n.bytes
+      elsif n.goes
+        up.bytes += n.bytes
+      elsif n.newest > up.newest
+        up.newest = n.newest
+      end
+      up.left -= 1
+      return if up.left > 0
+      n = up
+    end
+  end
+
+  def at(folder : String) : Nil
+    now = Time.monotonic_nanoseconds.to_u64
+    return if now - @told < TELL_EVERY_NS
+    @told = now
+    tell(folder)
+  end
+
+  def tell(folder : String) : Nil
+    @tell.call(Progress.new(@bytes, @files, folder))
+  end
+end
+
+# Calls the block with each one as soon as its project has been looked through, and `tell`
+# a few times a second and at the end.
+pub def scan(root : String, stop : Stop, tell : Progress -> Nil = ->(p : Progress) { nil }, readers : Int32 = READERS, &block : Found -> Nil) : Nil
+  asks = Channel(Ask).new(WAITING)
+  seen = Channel(Seen).new(WAITING)
+  group do |g|
+    readers.times do
+      g.spawn(unit: :new) do
+        loop do
+          a = asks.receive
+          break unless a.is_a?(Ask)
+          seen.send(read(a))
+        end
+        nil
+      end
+    end
+    Walk.new(stop, block, tell).run(root.rstrip('\\'), asks, seen)
+    asks.close
+  end
+end
+
+def files(all : Array(Entry)) : Array(String)
+  all.reject { |e| e.folder? }.map { |e| e.name.downcase }
+end
+
+def attributes(path : String) : UInt32?
+  a = LibScan.GetFileAttributesW(wide(long(path)).to_unsafe)
+  a == -1 ? nil : a.to_u32
+end
+
+def there?(path : String) : Bool
+  !attributes(path).nil?
+end
+
+# Written so that Windows takes paths over 260 letters.
+def long(path : String) : String
+  path.starts_with?("\\\\") ? "\\\\?\\UNC\\#{path.lchop('\\').lchop('\\')}" : "\\\\?\\#{path}"
+end
+
+# Nothing for a folder that may not be read.
+def entries(folder : String) : Array(Entry)
+  all = [] of Entry
+  none = Pointer(Void).new(0_u64)
+  # FILE_LIST_DIRECTORY, shared with everybody, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS
+  h = LibScan.CreateFileW(wide(long("#{folder}\\")).to_unsafe, 1, 7, none, 3, 0x0200_0000, none)
+  return all if h.address == 0xFFFF_FFFF_FFFF_FFFF_u64
+  data = Array(UInt64).new(8192, 0_u64)
+  p = data.to_unsafe.as(UInt8*)
+  any = false
+  while LibScan.GetFileInformationByHandleEx(h, 10, p.as(Void*), 65_536_u32) != 0 # FileIdBothDirectoryInfo
+    any = true
+    e = p
+    loop do
+      # Next at 0, written at 24, size at 40, attributes at 56, the name's bytes at 60, record at 96, name at 104.
+      name = from_wide((e + 104).as(UInt16*), (e + 60).as(UInt32*).value.to_i // 2)
+      unless name == "." || name == ".."
+        # The upper 16 bits count how often the record was used.
+        all << Entry.new(name, (e + 56).as(UInt32*).value, (e + 40).as(Int64*).value, (e + 24).as(Int64*).value, (e + 96).as(Int64*).value & 0xFFFF_FFFF_FFFF_i64)
+      end
+      step = e.as(UInt32*).value
+      break if step == 0
+      e += step.to_i
+    end
+  end
+  LibScan.CloseHandle(h)
+  # Even an empty folder has "." in it: this file system gives no records.
+  any ? all : plain_entries(folder)
+end
+
+def plain_entries(folder : String) : Array(Entry)
+  all = [] of Entry
+  # WIN32_FIND_DATAW: attributes at 0, written at 20, size at 28 (high) and 32 (low), name at 44.
+  data = Array(UInt32).new(148, 0_u32)
+  p = data.to_unsafe
+  none = Pointer(Void).new(0_u64)
+  h = LibScan.FindFirstFileExW(wide(long("#{folder}\\*")).to_unsafe, 1, p.as(Void*), 0, none, 2_u32) # basic, large fetch
+  return all if h.address == 0xFFFF_FFFF_FFFF_FFFF_u64
+  loop do
+    name = from_wide((p + 11).as(UInt16*), 260)
+    all << Entry.new(name, p[0], wide64(p[7], p[8]), wide64(p[6], p[5])) unless name == "." || name == ".."
+    break if LibScan.FindNextFileW(h, p.as(Void*)) == 0
+  end
+  LibScan.FindClose(h)
+  all
+end
+
+def wide64(high : UInt32, low : UInt32) : Int64
+  high.to_i64 * 4_294_967_296_i64 + low.to_i64
+end

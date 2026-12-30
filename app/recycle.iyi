@@ -1,0 +1,48 @@
+# Moves a folder to the Recycle Bin. Windows only.
+
+@[Unsafe("hands Windows a structure through a raw pointer")]
+module app/recycle
+
+import github.com/tuntii/kilim/kilim/win32::{wide}
+import app/scan::{Found, still?}
+
+@[Link("shell32")]
+lib LibRecycle
+  fun SHFileOperationW(op : Void*) : Int32
+end
+
+@[Link("kernel32")]
+lib LibDrive
+  fun GetDriveTypeW(root : UInt16*) : UInt32
+end
+
+pub enum Moved
+  Done
+  # It is no longer there, or no longer what it was.
+  Changed
+  # A network or USB drive: Windows would delete for good.
+  NoBin
+  Failed
+end
+
+pub def recycle(f : Found) : Moved
+  return Moved::NoBin unless bin?(f.path)
+  return Moved::Changed unless still?(f)
+  from = wide(f.path)
+  from << 0_u16 # the list of paths ends with an empty one
+  # SHFILEOPSTRUCTW: what at 8, from at 16, flags at 32, aborted at 36.
+  op = Array(UInt64).new(7, 0_u64)
+  op[1] = 3_u64 # FO_DELETE
+  op[2] = from.to_unsafe.address
+  # ALLOWUNDO | NOCONFIRMATION | SILENT | NOERRORUI | WANTNUKEWARNING: Windows itself asks
+  # when it can only delete for good, as for a folder larger than the bin.
+  op[4] = (0x40 | 0x10 | 0x4 | 0x400 | 0x4000).to_u64
+  code = LibRecycle.SHFileOperationW(op.to_unsafe.as(Void*))
+  code == 0 && (op[4] >> 32) == 0 && !still?(f) ? Moved::Done : Moved::Failed
+end
+
+# Only drives built in have one.
+pub def bin?(path : String) : Bool
+  return false if path.size < 3 || path[1] != ':'
+  LibDrive.GetDriveTypeW(wide("#{path[0, 2]}\\").to_unsafe) == 3 # DRIVE_FIXED
+end

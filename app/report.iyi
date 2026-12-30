@@ -1,0 +1,105 @@
+# The result as a web page of one file, with links to the folders.
+
+module app/report
+
+import std/text
+import app/about::{VERSION, SITE, REPO, IYI, KILIM}
+import app/scan::{Found}
+import app/shell::{Disk}
+import app/words::{total, size_text, age_days, age_text, name_of, by_kind, color_of}
+
+STYLE = <<-CSS
+  :root{color-scheme:light dark}
+  body{font:15px/1.5 "Segoe UI",sans-serif;max-width:960px;margin:40px auto;padding:0 20px}
+  h1{font-size:26px;margin:0}h2{font-size:18px;margin:32px 0 8px}
+  .m{color:GrayText}.big{font-size:36px;font-weight:600}
+  .bar{display:flex;height:18px;border-radius:4px;overflow:hidden;background:#8883;margin:8px 0}
+  table{border-collapse:collapse;width:100%}
+  td,th{text-align:left;padding:6px 8px;border-bottom:1px solid #8884;vertical-align:top;overflow-wrap:anywhere}
+  .n{text-align:right;white-space:nowrap}
+  footer{margin:40px 0;padding-top:12px;border-top:1px solid #8884}
+  i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px}
+  CSS
+
+pub def escape(s : String) : String
+  String.build do |o|
+    s.each_char do |ch|
+      case ch
+      when '&'  then o << "&amp;"
+      when '<'  then o << "&lt;"
+      when '>'  then o << "&gt;"
+      when '"'  then o << "&quot;"
+      when '\'' then o << "&#39;"
+      else           o << ch
+      end
+    end
+  end
+end
+
+# D:\a b as file:///D:/a%20b; \\server\share as file://server/share.
+pub def link(path : String) : String
+  net = path.starts_with?("\\\\")
+  String.build do |o|
+    o << (net ? "file:" : "file:///")
+    path.each_byte do |b|
+      ch = b.to_i.chr
+      if ch == '\\'
+        o << '/'
+      elsif b < 0x80_u8 && (ch.ascii_letter? || ch.ascii_number? || ":-_.~/".includes?(ch.to_s))
+        o << ch
+      else
+        o << "%" << b.to_s(16).upcase.rjust(2, '0')
+      end
+    end
+  end
+end
+
+def site(address : String, name : String) : String
+  "<a href=\"https://#{address}\">#{name}</a>"
+end
+
+def percent(part : Int64, whole : Int64) : String
+  tenths = whole > 0 ? part * 1000 // whole : 0_i64
+  "#{tenths // 10}.#{tenths % 10}%"
+end
+
+def rows(o : String::Builder, list : Array(Found), now : Int64) : Nil
+  o << "<table><tr><th>Proje<th>Klasör<th>Son değişiklik<th class=n>Boyut</tr>\n"
+  list.sorted { |a, b| b.size <=> a.size }.each do |f|
+    o << "<tr><td><a href=\"" << link(f.project) << "\">" << escape(name_of(f.project)) << "</a><br><span class=m>" << escape(f.project) << "</span>"
+    o << "<td><i style=\"background:" << color_of(f.kind) << "\"></i><a href=\"" << link(f.path) << "\">" << escape(f.name) << "</a>"
+    o << "<td>" << age_text(age_days(f, now)) << "<td class=n>" << size_text(f.size) << "</tr>\n"
+  end
+  o << "</table>\n"
+end
+
+# `gone` are the folders already moved to the bin; `made` is the date as text.
+pub def report(root : String, scanned : Int64, disk : Disk?, list : Array(Found), gone : Array(Found), now : Int64, made : String) : String
+  sum = total(list)
+  String.build do |o|
+    o << "<!doctype html><html lang=tr><meta charset=utf-8><meta name=viewport content=\"width=device-width\"><title>Silkele raporu</title><style>" << STYLE << "</style>\n"
+    o << "<h1>Silkele raporu</h1><p class=m><a href=\"" << link(root) << "\">" << escape(root) << "</a> · " << escape(made) << "</p>\n"
+    o << "<p><span class=big>" << size_text(sum) << "</span> açılabilir<br>" << list.size << " klasör, taranan " << size_text(scanned) << "</p>\n"
+    if d = disk
+      used = d.total - d.free - sum
+      used = 0_i64 if used < 0
+      o << "<h2>Disk</h2><div class=bar><span style=\"background:#878787;width:" << percent(used, d.total) << "\"></span><span style=\"background:#1d9e75;width:" << percent(sum, d.total) << "\"></span></div>"
+      o << "<p>Boş alan " << size_text(d.free) << ", klasörler silinirse " << size_text(d.free + sum) << ". Diskin tamamı " << size_text(d.total) << ".</p>\n"
+    end
+    unless list.empty?
+      o << "<h2>Türler</h2><div class=bar>"
+      kinds = by_kind(list)
+      kinds.each { |k, l| o << "<span style=\"background:" << color_of(k) << ";width:" << percent(total(l), sum) << "\"></span>" }
+      o << "</div><p>"
+      kinds.each { |k, l| o << "<i style=\"background:" << color_of(k) << "\"></i>" << escape(k) << ": " << l.size << " klasör, " << size_text(total(l)) << "<br>" }
+      o << "</p>\n<h2>Klasörler</h2>\n"
+      rows(o, list, now)
+    end
+    unless gone.empty?
+      o << "<h2>Geri Dönüşüm Kutusu'na taşınanlar</h2><p>" << size_text(total(gone)) << ". Yer, kutu boşaltılınca açılır.</p>\n"
+      rows(o, gone, now)
+    end
+    o << "<footer class=m>Bu rapor Silkele " << VERSION << " ile oluşturuldu. Silkele, " << site(IYI, "iyi") << " diliyle ve " << site(KILIM, "kilim") << " ile yazıldı.<br>"
+    o << "Geliştirici: " << site(SITE, SITE) << " · GitHub: " << site(REPO, REPO) << "</footer></html>\n"
+  end
+end

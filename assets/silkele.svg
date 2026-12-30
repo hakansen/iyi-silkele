@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="104 125 830 830" role="img" aria-label="Silkele">
+  <mask id="b" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+    <path fill="#fff" d="M0 0h1024v1024H0z"/>
+    <path fill="#000" stroke="#000" stroke-width="56" stroke-linejoin="round" d="M333.5 428.8A58 58 0 0 1 379.5 386.6L825.4 307.8A44 44 0 0 1 875.8 361.6L806.5 642.6A44 44 0 0 1 773.5 675.0L316.5 777.9A50 50 0 0 1 257.2 716.3Z"/>
+  </mask>
+  <mask id="f" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+    <path fill="#fff" d="M0 0h1024v1024H0z"/>
+    <rect x="714" y="543" width="182" height="182" rx="36" transform="rotate(22 805 634)" fill="#000" stroke="#000" stroke-width="56" stroke-linejoin="round"/>
+    <rect x="577" y="708" width="154" height="154" rx="31" transform="rotate(22 654 785)" fill="#000" stroke="#000" stroke-width="56" stroke-linejoin="round"/>
+  </mask>
+  <path fill="#0F6E56" mask="url(#b)" d="M128.2 312.6A42 42 0 0 1 159.5 262.4L334.6 221.1A34 34 0 0 1 365.2 229.0L402.3 262.5A30 30 0 0 0 429.3 269.4L697.3 206.5A46 46 0 0 1 752.6 240.6L794.6 417.4A30 30 0 0 1 779.4 450.8L421.1 639.4A10 10 0 0 1 418.8 640.3L224.9 689.2A11 11 0 0 1 211.5 681.0Z"/>
+  <path fill="#1D9E75" mask="url(#f)" d="M333.5 428.8A58 58 0 0 1 379.5 386.6L825.4 307.8A44 44 0 0 1 875.8 361.6L806.5 642.6A44 44 0 0 1 773.5 675.0L316.5 777.9A50 50 0 0 1 257.2 716.3Z"/>
+  <rect x="714" y="543" width="182" height="182" rx="36" transform="rotate(22 805 634)" fill="#D85A30"/>
+  <rect x="577" y="708" width="154" height="154" rx="31" transform="rotate(22 654 785)" fill="#7F77DD"/>
+</svg>

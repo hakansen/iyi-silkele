@@ -1,0 +1,243 @@
+# The right side: what the scan has read, what can go, and what the disk gains, drawn as
+# it grows.
+
+module app/live_panel
+
+import std/float
+import std/math::{Math}
+import github.com/tuntii/kilim/kilim/canvas::{Canvas, Color, Font}
+import github.com/tuntii/kilim/kilim/geom::{Rect, Size}
+import github.com/tuntii/kilim/kilim/path::{Path}
+import github.com/tuntii/kilim/kilim/widget::{Widget, Sizing}
+import github.com/tuntii/kilim/kilim/wrap::{shorten}
+import app/scan::{Progress}
+import app/shell::{Disk}
+import app/words::{size_text, count_text, color_of, name_of}
+
+pub PANEL_W = 292_f32
+PAD = 16_f32
+POINTS = 160
+GAIN = "#1d9e75"
+
+pub class LivePanel < Widget
+  getter place : String = ""
+  getter progress : Progress = Progress.new(0_i64, 0_i64, "")
+  getter disk : Disk? = nil
+  # What can go, in all, and each kind's name and size.
+  getter gain : Int64 = 0_i64
+  getter kinds : Array(Tuple(String, Int64)) = [] of Tuple(String, Int64)
+  # Moved to the bin since the scan.
+  getter moved : Int64 = 0_i64
+  # What could go after each step of the scan.
+  getter points : Array(Int64) = [] of Int64
+  getter running : Bool = false
+  # The number on its way to `gain`.
+  getter counted : Float64 = 0.0
+  @every : Int32 = 1
+  @skip : Int32 = 0
+  @started : Int64 = 0_i64
+  @took : Int64 = 0_i64
+
+  def initialize
+    self.sizing = Sizing.fixed(PANEL_W)
+  end
+
+  # The colours of the list beside it.
+  pub def style_type : String
+    "table-body"
+  end
+
+  pub def begin(root : String, now_ms : Int64) : Nil
+    @place = root
+    @progress = Progress.new(0_i64, 0_i64, "")
+    @disk = nil
+    @gain = 0_i64
+    @moved = 0_i64
+    @kinds = [] of Tuple(String, Int64)
+    @points = [0_i64]
+    @every = 1
+    @skip = 0
+    @counted = 0.0
+    @started = now_ms
+    @took = 0_i64
+    @running = true
+    invalidate
+  end
+
+  pub def disk=(d : Disk?) : Nil
+    @disk = d
+    invalidate
+  end
+
+  pub def moved=(bytes : Int64) : Nil
+    @moved = bytes
+    invalidate
+  end
+
+  pub def step(p : Progress, now_ms : Int64) : Nil
+    @progress = p
+    @took = now_ms - @started
+    @skip += 1
+    if @skip >= @every
+      @skip = 0
+      @points << @gain
+      # Full: every other one goes, and from here on half as many come.
+      if @points.size > POINTS
+        kept = [] of Int64
+        @points.each_with_index { |v, i| kept << v if i % 2 == 0 }
+        @points = kept
+        @every *= 2
+      end
+    end
+    invalidate
+  end
+
+  pub def finish : Nil
+    @running = false
+    @points << @gain
+    invalidate
+  end
+
+  pub def fill(gain : Int64, kinds : Array(Tuple(String, Int64))) : Nil
+    @gain = gain
+    @kinds = kinds
+    invalidate
+  end
+
+  # Moves the large number a part of the way; called 30 times a second.
+  pub def tick : Nil
+    left = @gain.to_f64 - @counted
+    return if left == 0.0
+    @counted = left.abs < 1024.0 ? @gain.to_f64 : @counted + left * 0.2
+    invalidate
+  end
+
+  pub def preferred(c : Canvas) : Size
+    Size.new(PANEL_W, 420_f32)
+  end
+
+  pub def draw(c : Canvas) : Nil
+    s = style
+    b = bounds
+    c.fill_rect(b, c.palette.button_bg)
+    c.fill_rect(Rect.new(b.x, b.y, 1 / c.density, b.h), s.border_color)
+    c.push_clip(b)
+    x = b.x + PAD
+    w = b.w - 2 * PAD
+    y = b.y + 14
+    lh = c.line_height(s.font)
+
+    c.text(x, y, "Açılabilir alan", s.muted, s.font)
+    if @running
+      t = "Taranıyor"
+      tw = c.measure(t, s.font).w
+      c.text(x + w - tw, y, t, c.palette.accent, s.font)
+    end
+    y += lh + 2
+    big = Font.new(30_f32, true)
+    c.text(x, y, size_text(@counted.to_i64), Color.hex(GAIN), big)
+    y += c.line_height(big) + 2
+    y = draw_curve(c, x, y, w, 74_f32) + 14
+
+    pair(c, x, y, w, "Taranan", size_text(@progress.bytes))
+    y += lh + 5
+    pair(c, x, y, w, "Dosya", count_text(@progress.files))
+    y += lh + 5
+    where = @running && !@progress.folder.empty? ? name_of(@progress.folder) : (@place.empty? ? "Henüz seçilmedi" : @place)
+    pair(c, x, y, w, @running ? "Şu an" : "Seçilen", where)
+    y += lh + 16
+    y = draw_disk(c, x, y, w)
+    draw_kinds(c, x, y, w)
+    c.pop_clip
+  end
+
+  def pair(c : Canvas, x : Float32, y : Float32, w : Float32, name : String, value : String) : Nil
+    s = style
+    c.text(x, y, name, s.muted, s.font)
+    bold = s.font.bolder
+    v = shorten(c, value, w - c.measure(name, s.font).w - 12, bold)
+    c.text(x + w - c.measure(v, bold).w, y, v, s.color, bold)
+  end
+
+  # What could go, over the time of the scan.
+  def draw_curve(c : Canvas, x : Float32, y : Float32, w : Float32, h : Float32) : Float32
+    s = style
+    color = Color.hex(GAIN)
+    floor = y + h
+    c.fill_rect(Rect.new(x, floor, w, 1 / c.density), c.palette.border)
+    top = 1_i64
+    @points.each { |v| top = v if v > top }
+    if @points.size > 1 && top > 1
+      line = Path.new
+      area = Path.new.move_to(0_f32, h)
+      n = @points.size - 1
+      @points.each_with_index do |v, i|
+        px = w * i.to_f32 / n.to_f32
+        py = h - (h - 4) * (v.to_f64 / top.to_f64).to_f32
+        i == 0 ? line.move_to(px, py) : line.line_to(px, py)
+        area.line_to(px, py)
+      end
+      area.line_to(w, h).close
+      c.fill_path(area, Color.new(color.r, color.g, color.b, 46_u8), x, y)
+      c.stroke_path(line, 1.8_f32, color, x, y)
+    end
+    lh = c.line_height(s.font)
+    c.text(x, floor + 3, "0 sn", s.muted, s.font)
+    t = "#{@took // 1000} sn"
+    c.text(x + w - c.measure(t, s.font).w, floor + 3, t, s.muted, s.font)
+    floor + 3 + lh
+  end
+
+  # The disk now, with the part that could be free, and what that makes.
+  def draw_disk(c : Canvas, x : Float32, y : Float32, w : Float32) : Float32
+    return y unless d = @disk
+    s = style
+    lh = c.line_height(s.font)
+    pair(c, x, y, w, "Disk", size_text(d.total))
+    y += lh + 6
+    # What waits in the bin is still taken, and free once the bin is empty.
+    gain = Math.min(@counted.to_i64 + @moved, d.total - d.free)
+    used = (w * ((d.total - d.free - gain).to_f64 / d.total.to_f64)).to_f32
+    part = (w * (gain.to_f64 / d.total.to_f64)).to_f32
+    part = Math.max(part, 2_f32) if gain > 0
+    c.fill_round_rect(Rect.new(x, y, w, 16_f32), 3_f32, c.palette.border)
+    c.push_clip(Rect.new(x, y, used + part, 16_f32))
+    c.fill_round_rect(Rect.new(x, y, w, 16_f32), 3_f32, Color.hex(GAIN))
+    c.pop_clip
+    c.push_clip(Rect.new(x, y, used, 16_f32))
+    c.fill_round_rect(Rect.new(x, y, w, 16_f32), 3_f32, c.palette.muted)
+    c.pop_clip
+    y += 22
+    pair(c, x, y, w, "Boş alan", size_text(d.free))
+    y += lh + 5
+    pair(c, x, y, w, "Temizlenince", size_text(d.free + gain))
+    y += lh + 5
+    tenths = d.free > 0 ? gain * 1000 // d.free : 0_i64
+    more = tenths > 0 ? "  (%#{tenths // 10},#{tenths % 10})" : ""
+    pair(c, x, y, w, "Kazanç", "+#{size_text(gain)}#{more}")
+    y += lh + 5
+    if @moved > 0
+      pair(c, x, y, w, "Kutuda bekleyen", size_text(@moved))
+      y += lh + 5
+    end
+    y + 11
+  end
+
+  def draw_kinds(c : Canvas, x : Float32, y : Float32, w : Float32) : Nil
+    return if @kinds.empty? || @gain <= 0
+    s = style
+    lh = c.line_height(s.font)
+    px = x
+    @kinds.each do |kind, size|
+      kw = (w * (size.to_f64 / @gain.to_f64)).to_f32
+      c.fill_rect(Rect.new(px, y, Math.max(kw - 1, 1_f32), 10_f32), Color.hex(color_of(kind)))
+      px += kw
+    end
+    y += 18
+    @kinds.each do |kind, size|
+      c.fill_round_rect(Rect.new(x, y + (lh - 8) / 2, 8_f32, 8_f32), 2_f32, Color.hex(color_of(kind)))
+      pair(c, x + 14, y, w - 14, kind, size_text(size))
+      y += lh + 4
+    end
+  end
+end

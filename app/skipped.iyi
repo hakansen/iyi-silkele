@@ -1,0 +1,46 @@
+# The projects the user wants left alone, one path on each line of a file.
+
+module app/skipped
+
+import std/dir::{Dir}
+import std/file::{File}
+import std/file_utils
+import std/text
+
+pub class Skipped
+  getter paths : Array(String) = [] of String
+
+  def initialize(@file : String)
+    text = File.read?(@file)
+    text.split('\n').each { |l| @paths << l.strip unless l.strip.empty? } if text.is_a?(String)
+  end
+
+  # Windows' paths are the same in either case.
+  pub def has?(project : String) : Bool
+    p = project.downcase
+    @paths.any? { |x| x.downcase == p }
+  end
+
+  # False when it could not be saved; it holds until the program ends then.
+  pub def add(project : String) : Bool
+    @paths << project unless has?(project)
+    save
+  end
+
+  pub def remove(project : String) : Bool
+    p = project.downcase
+    @paths = @paths.reject { |x| x.downcase == p }
+    save
+  end
+
+  pub def clear : Bool
+    @paths = [] of String
+    save
+  end
+
+  def save : Bool
+    folder = File.dirname(@file)
+    Dir.mkdir_p(folder) unless Dir.exists?(folder)
+    File.write?(@file, @paths.join("\n")).nil?
+  end
+end

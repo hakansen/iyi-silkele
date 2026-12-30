@@ -1,0 +1,75 @@
+# Sizes, ages and names as the window and the report write them.
+
+module app/words
+
+import std/text
+import app/scan::{Found}
+
+pub def total(list : Array(Found)) : Int64
+  sum = 0_i64
+  list.each { |f| sum += f.size }
+  sum
+end
+
+pub def size_text(bytes : Int64) : String
+  units = ["B", "KB", "MB", "GB", "TB"]
+  unit = 0
+  tenths = bytes * 10
+  while tenths >= 10_240 && unit < units.size - 1
+    tenths = tenths // 1024
+    unit += 1
+  end
+  # One decimal under ten: 4,3 GB, but 43 GB.
+  few = unit > 0 && tenths < 100
+  "#{tenths // 10}#{few ? ",#{tenths % 10}" : ""} #{units[unit]}"
+end
+
+# 81204 as 81.204.
+pub def count_text(n : Int64) : String
+  return n.to_s if n < 1000
+  "#{count_text(n // 1000)}.#{(n % 1000).to_s.rjust(3, '0')}"
+end
+
+# Days since the project's newest file; nil when it has none.
+pub def age_days(f : Found, now : Int64) : Int64?
+  return nil if f.written == 0
+  (now - (f.written // 10_000_000 - 11_644_473_600_i64)) // 86_400 # 1601 to 1970
+end
+
+pub def age_text(days : Int64?) : String
+  return "tarihi bilinmiyor" if days.nil?
+  return "bugün" if days < 1
+  return "#{days} gün önce" if days < 31
+  return "#{days // 30} ay önce" if days < 365
+  "#{days // 365} yıl önce"
+end
+
+pub def name_of(path : String) : String
+  path.split('\\').last
+end
+
+# A long path without its middle: D:\work\…\src\lib.
+pub def middle_cut(path : String, room : Int32) : String
+  return path if path.size <= room
+  parts = path.split('\\')
+  tail = parts.last
+  i = parts.size - 2
+  while i > 1 && parts[i].size + tail.size + parts[0].size + parts[1].size + 5 <= room
+    tail = "#{parts[i]}\\#{tail}"
+    i -= 1
+  end
+  i > 1 ? "#{parts[0]}\\#{parts[1]}\\…\\#{tail}" : path
+end
+
+# Largest first: a kind and the folders of it.
+pub def by_kind(list : Array(Found)) : Array(Tuple(String, Array(Found)))
+  groups = list.map { |f| f.kind }.uniq.map { |k| {k, list.select { |f| f.kind == k }} }
+  groups.sorted { |a, b| total(b[1]) <=> total(a[1]) }
+end
+
+COLORS = { {"Node.js", "#1d9e75"}, {"Rust", "#d85a30"}, {".NET", "#7f77dd"}, {"Python", "#378add"}, {"Gradle", "#ba7517"}, {"Maven", "#d4537e"} }
+
+pub def color_of(kind : String) : String
+  COLORS.each { |k, c| return c if k == kind }
+  "#878787"
+end

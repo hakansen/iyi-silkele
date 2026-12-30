@@ -1,0 +1,211 @@
+# The folders found, one line each with a box to tick. Only the lines in view are drawn.
+# shortcut: a screen reader does not hear the lines, until kilim lets a widget of the app's
+# own describe its rows.
+
+module app/project_list
+
+import std/float
+import std/math::{Math}
+import github.com/tuntii/kilim/kilim/canvas::{Canvas, Color, Font}
+import github.com/tuntii/kilim/kilim/event::{Event, MouseDown, MouseUp, KeyDown}
+import github.com/tuntii/kilim/kilim/geom::{Rect, Size}
+import github.com/tuntii/kilim/kilim/style::{Cursor}
+import github.com/tuntii/kilim/kilim/widget::{Widget, Context}
+import github.com/tuntii/kilim/kilim/wrap::{shorten}
+import app/scan::{Found}
+import app/words::{size_text, age_days, age_text, name_of, color_of}
+
+LINE_H = 46_f32
+BAR_W = 110_f32
+SIZE_W = 72_f32
+BOX = 14_f32
+
+pub class ProjectList < Widget
+  getter rows : Array(Found) = [] of Found
+  # The line the keys and the menu act on.
+  getter at : Int32? = nil
+  # They get the folder's path.
+  property on_tick : (String -> Nil)? = nil
+  property on_open : (String -> Nil)? = nil
+  # What the list says when it has no lines.
+  property empty_text : String = ""
+  @ticked : Hash(String, Bool) = {} of String => Bool
+  @now : Int64 = 0_i64
+  @hover : Int32? = nil
+  @held : String? = nil
+
+  def initialize
+  end
+
+  pub def style_type : String
+    "table-body"
+  end
+
+  # The line stays with its folder when others come in between.
+  pub def fill(rows : Array(Found), ticked : Hash(String, Bool), now : Int64) : Nil
+    old = chosen
+    @rows = rows
+    @ticked = ticked
+    @now = now
+    @at = old ? rows.index { |f| f.path == old.path } : nil
+    @hover = nil if (h = @hover) && h >= rows.size
+    invalidate
+  end
+
+  pub def chosen : Found?
+    (i = @at) ? @rows[i]? : nil
+  end
+
+  pub def focusable? : Bool
+    !@rows.empty?
+  end
+
+  pub def preferred(c : Canvas) : Size
+    Size.new(0_f32, Math.max(LINE_H * @rows.size, LINE_H * 2))
+  end
+
+  def line_rect(i : Int32) : Rect
+    Rect.new(bounds.x, bounds.y + LINE_H * i, bounds.w, LINE_H)
+  end
+
+  def line_at(y : Float32) : Int32?
+    return nil if y < bounds.y
+    i = ((y - bounds.y) / LINE_H).to_i
+    i < @rows.size ? i : nil
+  end
+
+  pub def reveal_rect : Rect?
+    (i = @at) ? line_rect(i) : nil
+  end
+
+  pub def pointer_move(x : Float32, y : Float32) : Bool
+    i = line_at(y)
+    return false if i == @hover
+    @hover = i
+    true
+  end
+
+  pub def pointer_shape : Cursor
+    @hover ? Cursor::Pointer : Cursor::Default
+  end
+
+  # A right click is for the line under it.
+  pub def menu_press(x : Float32, y : Float32) : Bool
+    return false unless i = line_at(y)
+    @at = i
+    invalidate
+    true
+  end
+
+  pub def draw(c : Canvas) : Nil
+    s = style
+    port = (p = parent) ? p.bounds : bounds
+    if @rows.empty?
+      w = c.measure(@empty_text, s.font).w
+      c.text(port.x + (port.w - w) / 2, port.y + 32, @empty_text, s.muted, s.font)
+      return
+    end
+    first = Math.max(((port.y - bounds.y) / LINE_H).to_i, 0)
+    last = Math.min(((port.y + port.h - bounds.y) / LINE_H).to_i, @rows.size - 1)
+    largest = 1_i64
+    @rows.each { |f| largest = f.size if f.size > largest }
+    i = first
+    while i <= last
+      draw_line(c, i, largest)
+      i += 1
+    end
+  end
+
+  def draw_line(c : Canvas, i : Int32, largest : Int64) : Nil
+    s = style
+    f = @rows[i]
+    r = line_rect(i)
+    on = @ticked.has_key?(f.path)
+    if on
+      c.fill_rect(r, c.palette.row_selected)
+    elsif hovered && i == @hover
+      c.fill_rect(r, c.palette.row_hover)
+    end
+    c.fill_rect(Rect.new(r.x, r.y + r.h - 1 / c.density, r.w, 1 / c.density), s.border_color)
+
+    b = Rect.new(r.x + 12, r.y + (r.h - BOX) / 2, BOX, BOX)
+    if on
+      c.fill_round_rect(b, 3_f32, c.palette.accent)
+      draw_tick(c, b, c.palette.on_accent)
+    else
+      c.stroke_round_rect(b, 3_f32, c.palette.muted)
+    end
+
+    color = Color.hex(color_of(f.kind))
+    c.fill_round_rect(Rect.new(r.x + 38, r.y + 9, 4_f32, r.h - 18), 2_f32, color)
+    right = r.x + r.w - 16
+    x = r.x + 52
+    room = right - SIZE_W - BAR_W - 20 - x
+    lh = c.line_height(s.font)
+    bold = s.font.bolder
+    c.text(x, r.y + r.h / 2 - lh - 1, shorten(c, name_of(f.project), room, bold), s.color, bold)
+    detail = "#{f.name}  ·  #{age_text(age_days(f, @now))}  ·  #{f.project}"
+    c.text(x, r.y + r.h / 2 + 1, shorten(c, detail, room, s.font), s.muted, s.font)
+
+    track = Rect.new(right - SIZE_W - BAR_W, r.y + r.h / 2 - 3, BAR_W, 6_f32)
+    c.fill_round_rect(track, 3_f32, c.palette.button_hover)
+    part = (f.size.to_f64 / largest.to_f64).to_f32
+    c.fill_round_rect(Rect.new(track.x, track.y, Math.max(BAR_W * part, 6_f32), 6_f32), 3_f32, color)
+    t = size_text(f.size)
+    c.text(right - c.measure(t, bold).w, r.y + (r.h - lh) / 2, t, s.color, bold)
+    c.stroke_rect(r, c.palette.focus_ring) if focused && i == @at
+  end
+
+  pub def handle(e : Event, ui : Context) : Bool
+    case e
+    when MouseDown
+      return false unless e.button.left?
+      i = line_at(e.y)
+      @at = i
+      # By path: the lines move while a scan runs.
+      @held = i ? @rows[i].path : nil
+      invalidate
+      true
+    when MouseUp
+      held = @held
+      @held = nil
+      i = line_at(e.y)
+      tick(@rows[i]) if i && held == @rows[i].path
+      true
+    when KeyDown
+      last = @rows.size - 1
+      now = @at
+      to = case e.key
+           when .down?      then now ? now + 1 : 0
+           when .up?        then now ? now - 1 : last
+           when .page_down? then (now || 0) + 8
+           when .page_up?   then (now || 0) - 8
+           when .home?      then 0
+           when .end?       then last
+           when .space?
+             (f = chosen) && !e.repeat ? tick(f) : nil
+             return true
+           when .enter?
+             if (f = chosen) && (open = @on_open)
+               open.call(f.path)
+             end
+             return true
+           else return false
+           end
+      if last >= 0
+        @at = to.clamp(0, last)
+        invalidate
+        reveal
+      end
+      true
+    else
+      false
+    end
+  end
+
+  def tick(f : Found) : Nil
+    if t = @on_tick
+      t.call(f.path)
+    end
+  end
+end

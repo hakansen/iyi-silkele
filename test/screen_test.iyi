@@ -1,0 +1,138 @@
+module test/screen_test
+
+import std/file::{File}
+import std/process::{Process}
+import github.com/tuntii/kilim/kilim/event::{KeyDown, Key, Mods, MouseMove, MouseDown, MouseUp, MouseButton}
+import github.com/tuntii/kilim/kilim/menu::{MenuPopup}
+import github.com/tuntii/kilim/kilim/testing::{RecordCanvas, MemoryClipboard, expect, expect_eq}
+import github.com/tuntii/kilim/kilim/ui::{Ui}
+import app/live_panel::{LivePanel}
+import app/recycle::{Moved}
+import app/scan::{Found, Progress}
+import app/screen::{Screen, Job, News, View, STYLE}
+import app/shell::{Disk}
+import app/skipped::{Skipped}
+import github.com/hakansen/kilim-winlook/ui/dialog::{Dialog}
+import github.com/hakansen/kilim-winlook/ui/theme::{theme}
+
+GB = 1_073_741_824_i64
+
+test "scan, filter, tick, cancel, move, skip" do
+  file = "#{ENV["TEMP"]? || "."}\\silkele-screen-#{Process.pid}.txt"
+  jobs = [] of Job
+  app = Screen.new(Skipped.new(file), -> { nil }, -> { nil }, -> { nil }, ->(j : Job) { jobs << j; nil })
+  ui = Ui.new(app.root, RecordCanvas.new, MemoryClipboard.new)
+  ui.stylesheet = theme("#0078d4", STYLE)
+  ui.resize(1040_f32, 680_f32)
+  app.ui = ui
+  ui.frame
+  press = ->(k : Key) { ui.dispatch(KeyDown.new(k, Mods.new)); ui.frame; nil }
+  names = -> { app.list.rows.map { |f| f.project } }
+
+  app.scan("C:\\p")
+  app.scan("C:\\q")
+  expect_eq jobs.size, 1, "one scan at a time"
+  a = Found.new("C:\\p\\a", "node_modules", "Node.js", GB, 116_444_736_000_000_000_i64) # 1970
+  b = Found.new("C:\\p\\b", "node_modules", "Node.js", GB * 2, 0_i64)
+  c = Found.new("C:\\p\\c", "target", "Rust", 5000_i64, 0_i64)
+  app.hear(News.new(disk: Disk.new(GB * 100, GB * 10)))
+  [a, b, c].each { |f| app.hear(News.new(f)) }
+  app.hear(News.new(progress: Progress.new(GB * 9, 12_i64, "C:\\p\\x")))
+  ui.frame
+  expect app.status.text.ends_with?("C:\\p\\x"), "the status bar has the folder it is at"
+  expect_eq app.panel.gain, GB * 3 + 5000, "the panel has the sum while the scan runs"
+  app.tick(c.path)
+  expect app.move_button.disabled, "nothing can be moved while it runs"
+  app.tick(c.path)
+  app.hear(News.new)
+  200.times { app.panel.tick }
+  ui.frame
+  expect_eq app.panel.counted.to_i64, GB * 3 + 5000, "the number gets there"
+  expect_eq names.call, [b.project, a.project, c.project], "largest first"
+
+  app.look(View::Old)
+  expect_eq names.call, [a.project], "old ones; one without a date is not taken for old"
+  app.look(View::Large)
+  expect_eq names.call, [b.project, a.project], "large ones"
+  app.look(View::All)
+
+  # With the pointer: the second line.
+  ui.frame
+  x = app.list.bounds.x + 18
+  y = app.list.bounds.y + 46 + 20
+  ui.dispatch MouseMove.new(x, y)
+  ui.dispatch MouseDown.new(x, y, MouseButton::Left)
+  ui.dispatch MouseUp.new(x, y, MouseButton::Left)
+  ui.frame
+  expect_eq app.chosen.map { |f| f.path }, [a.path], "ticked"
+  app.search.text = "rust"
+  app.apply
+  expect app.chosen.empty?, "a ticked one that is not seen does not go"
+  app.search.text = ""
+  app.apply
+
+  ui.focus(app.move_button)
+  press.call(Key::Enter)
+  expect ui.modal.is_a?(Dialog), "asks"
+  press.call(Key::Escape)
+  expect_eq jobs.size, 1, "cancelled"
+  ui.focus(app.move_button)
+  press.call(Key::Enter)
+  d = ui.modal
+  ui.focus(d.action) if d.is_a?(Dialog)
+  press.call(Key::Enter)
+  expect_eq jobs.size, 2, "a job"
+  expect_eq jobs[1].move.to_a.map { |f| f.path }, [a.path], "only the ticked one"
+  app.hear(News.new(a, Moved::Done))
+  app.hear(News.new)
+  ui.frame
+  expect_eq names.call, [b.project, c.project], "it is gone"
+  expect_eq app.panel.moved, GB, "and waits in the bin"
+  expect_eq ui.toasts.size, 1, "the user is told"
+
+  app.tick(b.path)
+  app.move(app.chosen)
+  app.hear(News.new(b, Moved::Failed))
+  app.hear(News.new)
+  expect ui.modal.is_a?(Dialog), "told that one stayed"
+  press.call(Key::Escape)
+
+  ui.frame
+  ui.dispatch MouseMove.new(x, app.list.bounds.y + 20)
+  ui.dispatch MouseDown.new(x, app.list.bounds.y + 20, MouseButton::Right)
+  ui.frame
+  expect ui.overlay.is_a?(MenuPopup), "a menu"
+  press.call(Key::Escape)
+
+  app.skip(b.project)
+  expect_eq names.call, [c.project], "a project left alone is not listed"
+  expect_eq app.panel.gain, 5000_i64, "nor counted"
+  expect_eq Skipped.new(file).paths, [b.project], "and that is kept"
+  html = app.page
+  expect html.includes?("C:\\p\\c") && html.includes?("C:\\p\\a") && !html.includes?("C:\\p\\b"), "the report has what is left and what was moved"
+  File.delete(file)
+end
+
+test "the info dialog links to its sites" do
+  opened = [] of String
+  app = Screen.new(Skipped.new("no such file"), -> { nil }, -> { nil }, -> { nil }, ->(j : Job) { nil })
+  ui = Ui.new(app.root, RecordCanvas.new, MemoryClipboard.new)
+  ui.opener = ->(url : String) { opened << url; true }
+  ui.stylesheet = theme("#0078d4", STYLE)
+  ui.resize(820_f32, 560_f32)
+  app.ui = ui
+  app.about
+  ui.frame
+  expect ui.modal.is_a?(Dialog), "it is open"
+  # From its button on, Tab goes round to the first link.
+  ui.dispatch KeyDown.new(Key::Tab, Mods.new)
+  ui.dispatch KeyDown.new(Key::Enter, Mods.new)
+  expect_eq opened, ["https://hakan.sen.com.tr"], "the first link"
+end
+
+test "a long scan keeps its curve short" do
+  p = LivePanel.new
+  p.begin("C:\\", 0_i64)
+  2000.times { |i| p.step(Progress.new(i.to_i64, 0_i64, ""), i.to_i64) }
+  expect p.points.size <= 161 && p.points.size > 60, "#{p.points.size} points"
+end

@@ -10,9 +10,10 @@ import github.com/tuntii/kilim/kilim/geom::{Rect, Size}
 import github.com/tuntii/kilim/kilim/path::{Path}
 import github.com/tuntii/kilim/kilim/widget::{Widget, Sizing}
 import github.com/tuntii/kilim/kilim/wrap::{shorten}
+import app/lang::{t}
 import app/scan::{Progress}
 import app/shell::{Disk}
-import app/words::{size_text, count_text, color_of, name_of}
+import app/words::{size_text, count_text, point, color_of, name_of}
 
 pub PANEL_W = 292_f32
 PAD = 16_f32
@@ -127,11 +128,11 @@ pub class LivePanel < Widget
     y = b.y + 14
     lh = c.line_height(s.font)
 
-    c.text(x, y, "Açılabilir alan", s.muted, s.font)
+    c.text(x, y, t("Can be freed", "Açılabilir alan"), s.muted, s.font)
     if @running
-      t = "Taranıyor"
-      tw = c.measure(t, s.font).w
-      c.text(x + w - tw, y, t, c.palette.accent, s.font)
+      busy = t("Scanning", "Taranıyor")
+      tw = c.measure(busy, s.font).w
+      c.text(x + w - tw, y, busy, c.palette.accent, s.font)
     end
     y += lh + 2
     big = Font.new(30_f32, true)
@@ -139,12 +140,12 @@ pub class LivePanel < Widget
     y += c.line_height(big) + 2
     y = draw_curve(c, x, y, w, 74_f32) + 14
 
-    pair(c, x, y, w, "Taranan", size_text(@progress.bytes))
+    pair(c, x, y, w, t("Scanned", "Taranan"), size_text(@progress.bytes))
     y += lh + 5
-    pair(c, x, y, w, "Dosya", count_text(@progress.files))
+    pair(c, x, y, w, t("Files", "Dosya"), count_text(@progress.files))
     y += lh + 5
-    where = @running && !@progress.folder.empty? ? name_of(@progress.folder) : (@place.empty? ? "Henüz seçilmedi" : @place)
-    pair(c, x, y, w, @running ? "Şu an" : "Seçilen", where)
+    where = @running && !@progress.folder.empty? ? name_of(@progress.folder) : (@place.empty? ? t("None yet", "Henüz seçilmedi") : @place)
+    pair(c, x, y, w, @running ? t("Now", "Şu an") : t("Folder", "Seçilen"), where)
     y += lh + 16
     y = draw_disk(c, x, y, w)
     draw_kinds(c, x, y, w)
@@ -182,9 +183,9 @@ pub class LivePanel < Widget
       c.stroke_path(line, 1.8_f32, color, x, y)
     end
     lh = c.line_height(s.font)
-    c.text(x, floor + 3, "0 sn", s.muted, s.font)
-    t = "#{@took // 1000} sn"
-    c.text(x + w - c.measure(t, s.font).w, floor + 3, t, s.muted, s.font)
+    c.text(x, floor + 3, t("0 s", "0 sn"), s.muted, s.font)
+    took = "#{@took // 1000} #{t("s", "sn")}"
+    c.text(x + w - c.measure(took, s.font).w, floor + 3, took, s.muted, s.font)
     floor + 3 + lh
   end
 
@@ -208,16 +209,17 @@ pub class LivePanel < Widget
     c.fill_round_rect(Rect.new(x, y, w, 16_f32), 3_f32, c.palette.muted)
     c.pop_clip
     y += 22
-    pair(c, x, y, w, "Boş alan", size_text(d.free))
+    pair(c, x, y, w, t("Free", "Boş alan"), size_text(d.free))
     y += lh + 5
-    pair(c, x, y, w, "Temizlenince", size_text(d.free + gain))
+    pair(c, x, y, w, t("After cleaning", "Temizlenince"), size_text(d.free + gain))
     y += lh + 5
     tenths = d.free > 0 ? gain * 1000 // d.free : 0_i64
-    more = tenths > 0 ? "  (%#{tenths // 10},#{tenths % 10})" : ""
-    pair(c, x, y, w, "Kazanç", "+#{size_text(gain)}#{more}")
+    share = "#{tenths // 10}#{point}#{tenths % 10}"
+    more = tenths > 0 ? t("  (#{share}%)", "  (%#{share})") : ""
+    pair(c, x, y, w, t("Gain", "Kazanç"), "+#{size_text(gain)}#{more}")
     y += lh + 5
     if @moved > 0
-      pair(c, x, y, w, "Kutuda bekleyen", size_text(@moved))
+      pair(c, x, y, w, t("Waiting in the bin", "Kutuda bekleyen"), size_text(@moved))
       y += lh + 5
     end
     y + 11

@@ -9,6 +9,7 @@ module silkele
 import std/file::{File}
 import github.com/tuntii/kilim
 import github.com/tuntii/kilim/kilim/event::{Key}
+import app/lang::{Lang, t}
 import app/recycle::{recycle}
 import app/scan::{Stop, Progress, scan}
 import app/screen::{Screen, Job, News, STYLE}
@@ -22,6 +23,7 @@ ICO = {{ read_file("#{__DIR__}/assets/silkele.ico") }}
 def main : Int32
   console?
   use_segoe_ui
+  Lang.from_windows
   jobs = Channel(Job).new(1)
   stop = Stop.new
   pick = -> { nil }
@@ -35,15 +37,15 @@ def main : Int32
   set_icon(win, ICO)
   win.min_size = {820, 560}
   pick = -> do
-    win.open_folder(title: "Taranacak klasör ya da disk", folder: screen.root_folder) { |p| screen.scan(p) }
+    win.open_folder(title: t("Folder or drive to scan", "Taranacak klasör ya da disk"), folder: screen.root_folder) { |p| screen.scan(p) }
     nil
   end
   save = -> do
-    win.save_file("silkele-raporu.html", title: "Raporu kaydet", types: {"Web sayfası" => ["html"]}) do |p|
+    win.save_file(t("silkele-report.html", "silkele-raporu.html"), title: t("Save the report", "Raporu kaydet"), types: {t("Web page", "Web sayfası") => ["html"]}) do |p|
       if File.write?(p, screen.page).nil?
         show(p)
       else
-        Kilim.toast(win.ui, "Rapor kaydedilemedi: #{p}", bad: true, close_text: "Kapat")
+        Kilim.toast(win.ui, t("The report could not be saved: #{p}", "Rapor kaydedilemedi: #{p}"), bad: true, close_text: t("Close", "Kapat"))
       end
       nil
     end

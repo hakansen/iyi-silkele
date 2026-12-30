@@ -2,7 +2,7 @@
 
 module app/about
 
-pub VERSION = "0.4"
+pub VERSION = "0.5"
 pub SITE    = "hakan.sen.com.tr"
 pub REPO    = "github.com/hakansen/iyi-silkele"
 pub IYI     = "iyi.dev"

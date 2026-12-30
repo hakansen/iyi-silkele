@@ -10,8 +10,9 @@ import github.com/tuntii/kilim/kilim/geom::{Rect, Size}
 import github.com/tuntii/kilim/kilim/path::{Path}
 import github.com/tuntii/kilim/kilim/widget::{Widget, Sizing}
 import github.com/tuntii/kilim/kilim/wrap::{shorten}
+import app/lang::{t}
 import app/scan::{Found}
-import app/words::{size_text, name_of}
+import app/words::{size_text, name_of, folders}
 
 HEIGHT = 68_f32
 # Steps of one flight, 30 a second.
@@ -62,11 +63,11 @@ pub class MoveStrip < Widget
   end
 
   pub def title : String
-    @over ? "Taşıma bitti" : "Geri Dönüşüm Kutusu'na taşınıyor"
+    @over ? t("Done", "Taşıma bitti") : t("Moving to the Recycle Bin", "Geri Dönüşüm Kutusu'na taşınıyor")
   end
 
   pub def line : String
-    return "#{@done} / #{@all.size} klasör" if @done >= @all.size || @over
+    return "#{@done} / #{folders(@all.size)}" if @done >= @all.size || @over
     f = @all[@done]
     "#{@done + 1} / #{@all.size}  ·  #{name_of(f.project)}\\#{f.name}  ·  #{size_text(f.size)}"
   end
@@ -98,8 +99,8 @@ pub class MoveStrip < Widget
 
   # 92 wide, 52 high.
   def scene(c : Canvas, x : Float32, y : Float32) : Nil
-    t = @still ? 0.45_f32 : (@step % FLIGHT).to_f32 / FLIGHT.to_f32
-    u = Math.min(t / 0.75_f32, 1_f32)
+    at = @still ? 0.45_f32 : (@step % FLIGHT).to_f32 / FLIGHT.to_f32
+    u = Math.min(at / 0.75_f32, 1_f32)
     if u < 1
       size = 1_f32 - 0.4_f32 * u
       fw = 26 * size
@@ -111,7 +112,7 @@ pub class MoveStrip < Widget
       c.fill_path(folder(size), Color.hex(FOLDER), left, top)
     end
     # The lid is up from the middle of the flight until the folder is in.
-    up = Math.max(0_f32, Math.min(1_f32, Math.min((t - 0.2_f32) / 0.15_f32, (0.95_f32 - t) / 0.15_f32)))
+    up = Math.max(0_f32, Math.min(1_f32, Math.min((at - 0.2_f32) / 0.15_f32, (0.95_f32 - at) / 0.15_f32)))
     ink = c.palette.accent
     body = Path.new.move_to(2_f32, 0_f32).line_to(26_f32, 0_f32).line_to(23_f32, 25_f32).line_to(5_f32, 25_f32).close
     c.fill_path(body, ink, x + 61, y + 25)

@@ -4,9 +4,9 @@
 
 [English](README.md) · **Türkçe**
 
-Eski projelerde kalan `node_modules`, `target`, `bin` gibi klasörleri bulup Geri Dönüşüm Kutusu'na taşıyan bir Windows programı. Tararken ne kadar yer açılacağını canlı gösterir. [iyi](https://iyi.dev) dili ve [kilim](https://github.com/Tuntii/kilim) ile yazıldı.
+Eski projelerde kalan `node_modules`, `target`, `bin` gibi klasörleri bulup Geri Dönüşüm Kutusu'na taşıyan bir Windows programı. Tararken ne kadar yer açılacağını canlı gösterir. [iyi](https://iyi.dev) dili ve [kilim](https://github.com/Tuntii/kilim) ile yazıldı. Windows dili Türkçe ise Türkçe, değilse İngilizce açılır.
 
-![Silkele, örnek projelerle](docs/main.jpg)
+![Silkele, örnek projelerle](docs/main.tr.jpg)
 
 ## Kullanım
 

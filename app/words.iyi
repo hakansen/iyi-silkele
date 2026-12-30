@@ -3,6 +3,7 @@
 module app/words
 
 import std/text
+import app/lang::{Lang, t}
 import app/scan::{Found}
 
 pub def total(list : Array(Found)) : Int64
@@ -19,15 +20,19 @@ pub def size_text(bytes : Int64) : String
     tenths = tenths // 1024
     unit += 1
   end
-  # One decimal under ten: 4,3 GB, but 43 GB.
+  # One decimal under ten: 4.3 GB, but 43 GB.
   few = unit > 0 && tenths < 100
-  "#{tenths // 10}#{few ? ",#{tenths % 10}" : ""} #{units[unit]}"
+  "#{tenths // 10}#{few ? "#{point}#{tenths % 10}" : ""} #{units[unit]}"
 end
 
-# 81204 as 81.204.
+pub def point : String
+  t(".", ",")
+end
+
+# 81204 as 81,204, or 81.204 in Turkish.
 pub def count_text(n : Int64) : String
   return n.to_s if n < 1000
-  "#{count_text(n // 1000)}.#{(n % 1000).to_s.rjust(3, '0')}"
+  "#{count_text(n // 1000)}#{t(",", ".")}#{(n % 1000).to_s.rjust(3, '0')}"
 end
 
 # Days since the project's newest file; nil when it has none.
@@ -37,11 +42,19 @@ pub def age_days(f : Found, now : Int64) : Int64?
 end
 
 pub def age_text(days : Int64?) : String
-  return "tarihi bilinmiyor" if days.nil?
-  return "bugün" if days < 1
-  return "#{days} gün önce" if days < 31
-  return "#{days // 30} ay önce" if days < 365
-  "#{days // 365} yıl önce"
+  return t("date unknown", "tarihi bilinmiyor") if days.nil?
+  return t("today", "bugün") if days < 1
+  return ago(days, "day", "gün") if days < 31
+  return ago(days // 30, "month", "ay") if days < 365
+  ago(days // 365, "year", "yıl")
+end
+
+def ago(n : Int64, english : String, turkish : String) : String
+  t("#{n} #{english}#{n == 1 ? "" : "s"} ago", "#{n} #{turkish} önce")
+end
+
+pub def folders(n : Int32) : String
+  t("#{n} folder#{n == 1 ? "" : "s"}", "#{n} klasör")
 end
 
 pub def name_of(path : String) : String

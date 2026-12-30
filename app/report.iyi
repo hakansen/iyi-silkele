@@ -4,9 +4,10 @@ module app/report
 
 import std/text
 import app/about::{VERSION, SITE, REPO, IYI, KILIM}
+import app/lang::{t}
 import app/scan::{Found}
 import app/shell::{Disk}
-import app/words::{total, size_text, age_days, age_text, name_of, by_kind, color_of}
+import app/words::{total, size_text, age_days, age_text, name_of, by_kind, color_of, folders}
 
 STYLE = <<-CSS
   :root{color-scheme:light dark}
@@ -64,7 +65,7 @@ def percent(part : Int64, whole : Int64) : String
 end
 
 def rows(o : String::Builder, list : Array(Found), now : Int64) : Nil
-  o << "<table><tr><th>Proje<th>Klasör<th>Son değişiklik<th class=n>Boyut</tr>\n"
+  o << "<table><tr><th>" << t("Project<th>Folder<th>Last change<th class=n>Size", "Proje<th>Klasör<th>Son değişiklik<th class=n>Boyut") << "</tr>\n"
   list.sorted { |a, b| b.size <=> a.size }.each do |f|
     o << "<tr><td><a href=\"" << link(f.project) << "\">" << escape(name_of(f.project)) << "</a><br><span class=m>" << escape(f.project) << "</span>"
     o << "<td><i style=\"background:" << color_of(f.kind) << "\"></i><a href=\"" << link(f.path) << "\">" << escape(f.name) << "</a>"
@@ -77,29 +78,29 @@ end
 pub def report(root : String, scanned : Int64, disk : Disk?, list : Array(Found), gone : Array(Found), now : Int64, made : String) : String
   sum = total(list)
   String.build do |o|
-    o << "<!doctype html><html lang=tr><meta charset=utf-8><meta name=viewport content=\"width=device-width\"><title>Silkele raporu</title><style>" << STYLE << "</style>\n"
-    o << "<h1>Silkele raporu</h1><p class=m><a href=\"" << link(root) << "\">" << escape(root) << "</a> · " << escape(made) << "</p>\n"
-    o << "<p><span class=big>" << size_text(sum) << "</span> açılabilir<br>" << list.size << " klasör, taranan " << size_text(scanned) << "</p>\n"
+    o << "<!doctype html><html lang=" << t("en", "tr") << "><meta charset=utf-8><meta name=viewport content=\"width=device-width\"><title>" << t("Silkele report", "Silkele raporu") << "</title><style>" << STYLE << "</style>\n"
+    o << "<h1>" << t("Silkele report", "Silkele raporu") << "</h1><p class=m><a href=\"" << link(root) << "\">" << escape(root) << "</a> · " << escape(made) << "</p>\n"
+    o << "<p><span class=big>" << size_text(sum) << "</span> " << t("can be freed", "açılabilir") << "<br>" << folders(list.size) << t(", scanned ", ", taranan ") << size_text(scanned) << "</p>\n"
     if d = disk
       used = d.total - d.free - sum
       used = 0_i64 if used < 0
       o << "<h2>Disk</h2><div class=bar><span style=\"background:#878787;width:" << percent(used, d.total) << "\"></span><span style=\"background:#1d9e75;width:" << percent(sum, d.total) << "\"></span></div>"
-      o << "<p>Boş alan " << size_text(d.free) << ", klasörler silinirse " << size_text(d.free + sum) << ". Diskin tamamı " << size_text(d.total) << ".</p>\n"
+      o << "<p>" << t("Free now: ", "Boş alan ") << size_text(d.free) << t(", with these folders gone: ", ", klasörler silinirse ") << size_text(d.free + sum) << t(". The whole disk: ", ". Diskin tamamı ") << size_text(d.total) << ".</p>\n"
     end
     unless list.empty?
-      o << "<h2>Türler</h2><div class=bar>"
+      o << "<h2>" << t("Kinds", "Türler") << "</h2><div class=bar>"
       kinds = by_kind(list)
       kinds.each { |k, l| o << "<span style=\"background:" << color_of(k) << ";width:" << percent(total(l), sum) << "\"></span>" }
       o << "</div><p>"
-      kinds.each { |k, l| o << "<i style=\"background:" << color_of(k) << "\"></i>" << escape(k) << ": " << l.size << " klasör, " << size_text(total(l)) << "<br>" }
-      o << "</p>\n<h2>Klasörler</h2>\n"
+      kinds.each { |k, l| o << "<i style=\"background:" << color_of(k) << "\"></i>" << escape(k) << ": " << folders(l.size) << ", " << size_text(total(l)) << "<br>" }
+      o << "</p>\n<h2>" << t("Folders", "Klasörler") << "</h2>\n"
       rows(o, list, now)
     end
     unless gone.empty?
-      o << "<h2>Geri Dönüşüm Kutusu'na taşınanlar</h2><p>" << size_text(total(gone)) << ". Yer, kutu boşaltılınca açılır.</p>\n"
+      o << "<h2>" << t("Moved to the Recycle Bin", "Geri Dönüşüm Kutusu'na taşınanlar") << "</h2><p>" << size_text(total(gone)) << t(". The space is free once the bin is emptied.", ". Yer, kutu boşaltılınca açılır.") << "</p>\n"
       rows(o, gone, now)
     end
-    o << "<footer class=m>Bu rapor Silkele " << VERSION << " ile oluşturuldu. Silkele, " << site(IYI, "iyi") << " diliyle ve " << site(KILIM, "kilim") << " ile yazıldı.<br>"
-    o << "Geliştirici: " << site(SITE, SITE) << " · GitHub: " << site(REPO, REPO) << "</footer></html>\n"
+    o << "<footer class=m>" << t("Made with Silkele #{VERSION}, which is written in #{site(IYI, "iyi")} with #{site(KILIM, "kilim")}.", "Bu rapor Silkele #{VERSION} ile oluşturuldu. Silkele, #{site(IYI, "iyi")} diliyle ve #{site(KILIM, "kilim")} ile yazıldı.") << "<br>"
+    o << t("Developer: ", "Geliştirici: ") << site(SITE, SITE) << " · GitHub: " << site(REPO, REPO) << "</footer></html>\n"
   end
 end

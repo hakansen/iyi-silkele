@@ -1,0 +1,30 @@
+# The window's language: English, or Turkish where Windows itself is in Turkish.
+
+@[Unsafe("binds one call that takes and returns no memory")]
+module app/lang
+
+@[Link("kernel32")]
+lib LibLang
+  fun GetUserDefaultUILanguage : UInt16
+end
+
+pub class Lang
+  @@turkish : Bool = false
+
+  pub def self.turkish? : Bool
+    @@turkish
+  end
+
+  pub def self.turkish=(on : Bool) : Nil
+    @@turkish = on
+  end
+
+  # The lower ten bits are the language, the others the country.
+  pub def self.from_windows : Nil
+    @@turkish = (LibLang.GetUserDefaultUILanguage.to_i32 & 0x3ff) == 0x1f
+  end
+end
+
+pub def t(english : String, turkish : String) : String
+  Lang.turkish? ? turkish : english
+end

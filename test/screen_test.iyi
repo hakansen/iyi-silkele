@@ -83,12 +83,18 @@ test "scan, filter, tick, cancel, move, skip" do
   press.call(Key::Enter)
   expect_eq jobs.size, 2, "a job"
   expect_eq jobs[1].move.to_a.map { |f| f.path }, [a.path], "only the ticked one"
+  ui.frame
+  40.times { app.strip.tick }
+  expect app.strip.visible && app.strip.line.starts_with?("1 / 1  ·  a\\node_modules"), "the strip says what is going, for as long as it takes"
   app.hear(News.new(a, Moved::Done))
   app.hear(News.new)
   ui.frame
   expect_eq names.call, [b.project, c.project], "it is gone"
   expect_eq app.panel.moved, GB, "and waits in the bin"
   expect_eq ui.toasts.size, 1, "the user is told"
+  expect app.strip.visible, "the last flight is flown to its end"
+  36.times { app.strip.tick }
+  expect !app.strip.visible, "then the strip goes"
 
   app.tick(b.path)
   app.move(app.chosen)

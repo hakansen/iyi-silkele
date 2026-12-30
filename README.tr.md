@@ -12,7 +12,7 @@ Eski projelerde kalan `node_modules`, `target`, `bin` gibi klasörleri bulup Ger
 
 - **Klasör ya da disk seç** ile taranacak yeri göster. Alt klasörlere de bakılır.
 - Sağdaki panel taranan boyutu, açılabilecek alanı ve diskteki boş alanın ne olacağını tarama sürerken çizer.
-- Taşınacakları işaretle, **Seçilenleri taşı** de. Önce sorar. Süzgeç ya da arama yüzünden görünmeyen satırlar işaretli olsa da taşınmaz.
+- Taşınacakları işaretle, **Seçilenleri taşı** de. Önce sorar. Süzgeç ya da arama yüzünden görünmeyen satırlar işaretli olsa da taşınmaz. Taşıma sürerken altta hangi klasörün kutuya gittiği ve kaç tane kaldığı görünür.
 - **Eskiler (3 ay+)** son üç ayda değişmemiş projeleri, **1 GB üstü** büyük klasörleri gösterir.
 - Satıra sağ tıklayınca klasörü açabilir, yolunu kopyalayabilir ya da projeyi hep atlayabilirsin.
 - **Rapor oluştur** sonucu tek bir web sayfası olarak kaydeder. Sayfadaki bağlantılar klasörleri açar.

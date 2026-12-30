@@ -12,7 +12,7 @@ import github.com/tuntii/kilim/kilim/event::{Key}
 import app/recycle::{recycle}
 import app/scan::{Stop, Progress, scan}
 import app/screen::{Screen, Job, News, STYLE}
-import app/shell::{disk_of, show, set_icon}
+import app/shell::{animations?, disk_of, show, set_icon}
 import app/skipped::{Skipped}
 import app/window_app::{console?}
 import github.com/hakansen/kilim-winlook/ui/windows::{use_segoe_ui, look_native}
@@ -30,6 +30,7 @@ def main : Int32
   screen = Screen.new(skipped, -> { pick.call }, -> { stop.ask }, -> { save.call }, ->(j : Job) { stop.clear; jobs.send(j); nil })
   win = Kilim.window("Silkele", 1040, 680, screen.root, show: false)
   screen.ui = win.ui
+  screen.strip.still = !animations?
   look_native(win, 1040, 680, STYLE)
   set_icon(win, ICO)
   win.min_size = {820, 560}
@@ -49,7 +50,7 @@ def main : Int32
     nil
   end
   news = win.inbox(News) { |n| screen.hear(n); nil }
-  win.every(33) { screen.panel.tick }
+  win.every(33) { screen.panel.tick; screen.strip.tick }
   win.shortcut(Key::O) { pick.call }
   win.shortcut(Key::F) { win.ui.focus(screen.search) }
   win.shortcut(Key::F5, primary: false) { screen.again }

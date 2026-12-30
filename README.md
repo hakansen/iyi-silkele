@@ -12,7 +12,7 @@ A Windows program that finds the `node_modules`, `target`, `bin` and similar fol
 
 - **Klasör ya da disk seç** picks a folder or a drive. Folders below it are looked through too.
 - The panel on the right draws what was read, what can go and what the disk's free space becomes, while the scan runs.
-- Tick what should go and press **Seçilenleri taşı**. It asks first. Ticked rows that a filter or the search hides are not moved.
+- Tick what should go and press **Seçilenleri taşı**. It asks first. Ticked rows that a filter or the search hides are not moved. While they go, a strip below the list shows which folder is on its way to the bin and how many there are.
 - **Eskiler (3 ay+)** shows projects unchanged for three months, **1 GB üstü** folders over 1 GB.
 - Right-click a row to open the folder, copy its path or always leave that project alone.
 - **Rapor oluştur** saves the result as one web page with links to the folders.

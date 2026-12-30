@@ -1,0 +1,129 @@
+# Shown while folders go to the Recycle Bin: one flies into it again and again, and beside
+# it stand the name of the one that is going and how many there are.
+
+module app/move_strip
+
+import std/list::{List}
+import std/math::{Math}
+import github.com/tuntii/kilim/kilim/canvas::{Canvas, Color}
+import github.com/tuntii/kilim/kilim/geom::{Rect, Size}
+import github.com/tuntii/kilim/kilim/path::{Path}
+import github.com/tuntii/kilim/kilim/widget::{Widget, Sizing}
+import github.com/tuntii/kilim/kilim/wrap::{shorten}
+import app/scan::{Found}
+import app/words::{size_text, name_of}
+
+HEIGHT = 68_f32
+# Steps of one flight, 30 a second.
+FLIGHT = 36
+FOLDER = "#e0a030"
+
+pub class MoveStrip < Widget
+  @all : Array(Found) = [] of Found
+  # For those who have turned animations off in Windows.
+  property still : Bool = false
+  getter done : Int32 = 0
+  @step : Int32 = 0
+  @over : Bool = true
+
+  def initialize
+    self.sizing = Sizing.fixed(HEIGHT)
+    self.visible = false
+  end
+
+  pub def style_type : String
+    "table-body"
+  end
+
+  pub def begin(list : Array(Found)) : Nil
+    @all = list
+    @done = 0
+    @step = 0
+    @over = false
+    self.visible = true
+  end
+
+  pub def next : Nil
+    @done += 1
+    invalidate
+  end
+
+  # The flight under way is still flown to its end: a quick move would not be seen.
+  pub def finish : Nil
+    @over = true
+    invalidate
+  end
+
+  pub def tick : Nil
+    return unless visible
+    @step += 1
+    self.visible = false if @over && @step % FLIGHT == 0
+    invalidate
+  end
+
+  pub def title : String
+    @over ? "Taşıma bitti" : "Geri Dönüşüm Kutusu'na taşınıyor"
+  end
+
+  pub def line : String
+    return "#{@done} / #{@all.size} klasör" if @done >= @all.size || @over
+    f = @all[@done]
+    "#{@done + 1} / #{@all.size}  ·  #{name_of(f.project)}\\#{f.name}  ·  #{size_text(f.size)}"
+  end
+
+  pub def preferred(c : Canvas) : Size
+    Size.new(300_f32, HEIGHT)
+  end
+
+  pub def draw(c : Canvas) : Nil
+    s = style
+    b = bounds
+    c.fill_rect(b, c.palette.button_bg)
+    c.fill_rect(Rect.new(b.x, b.y, b.w, 1 / c.density), s.border_color)
+    c.push_clip(b)
+    scene(c, b.x + 14, b.y + 8)
+    x = b.x + 122
+    w = b.w - 122 - 14
+    lh = c.line_height(s.font)
+    y = b.y + 9
+    c.text(x, y, title, s.color, s.font.bolder)
+    y += lh + 2
+    c.text(x, y, shorten(c, line, w, s.font), s.muted, s.font)
+    y += lh + 5
+    c.fill_round_rect(Rect.new(x, y, w, 4_f32), 2_f32, c.palette.border)
+    part = @all.empty? ? 0_f32 : w * Math.min(@done, @all.size).to_f32 / @all.size.to_f32
+    c.fill_round_rect(Rect.new(x, y, part, 4_f32), 2_f32, c.palette.accent) if part > 0
+    c.pop_clip
+  end
+
+  # 92 wide, 52 high.
+  def scene(c : Canvas, x : Float32, y : Float32) : Nil
+    t = @still ? 0.45_f32 : (@step % FLIGHT).to_f32 / FLIGHT.to_f32
+    u = Math.min(t / 0.75_f32, 1_f32)
+    if u < 1
+      size = 1_f32 - 0.4_f32 * u
+      fw = 26 * size
+      # Up in an arc until it is over the bin, then down into it.
+      left = x + 62 * Math.min(u / 0.65_f32, 1_f32) + (26 - fw) / 2
+      rise = 1 - u / 0.6_f32
+      fall = (u - 0.6_f32) / 0.4_f32
+      top = y + (u < 0.6_f32 ? 22 * rise * rise : 34 * fall * fall)
+      c.fill_path(folder(size), Color.hex(FOLDER), left, top)
+    end
+    # The lid is up from the middle of the flight until the folder is in.
+    up = Math.max(0_f32, Math.min(1_f32, Math.min((t - 0.2_f32) / 0.15_f32, (0.95_f32 - t) / 0.15_f32)))
+    ink = c.palette.accent
+    body = Path.new.move_to(2_f32, 0_f32).line_to(26_f32, 0_f32).line_to(23_f32, 25_f32).line_to(5_f32, 25_f32).close
+    c.fill_path(body, ink, x + 61, y + 25)
+    3.times do |i|
+      c.fill_round_rect(Rect.new(x + 68.5_f32 + 5 * i, y + 30, 1.6_f32, 15_f32), 0.8_f32, c.palette.button_bg)
+    end
+    # It turns about its right end.
+    lid = Path.new.move_to(28_f32, 30_f32).line_to(28 - 28 * (1 - 0.9_f32 * up), 30 - 27 * up)
+    c.stroke_path(lid, 3_f32, ink, x + 61, y - 9)
+  end
+
+  def folder(k : Float32) : Path
+    Path.new.move_to(0_f32, 0_f32).line_to(9 * k, 0_f32).line_to(12 * k, 3 * k).line_to(26 * k, 3 * k).line_to(26 * k, 20 * k).line_to(0_f32, 20 * k).close
+  end
+end

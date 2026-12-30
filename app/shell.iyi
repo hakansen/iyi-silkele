@@ -42,6 +42,13 @@ pub def show(path : String) : Bool
   LibShell.ShellExecuteW(Pointer(Void).new(0_u64), wide("open").to_unsafe, wide(path).to_unsafe, none, none, 1).address > 32
 end
 
+# Whether Windows is set to show animations.
+pub def animations? : Bool
+  on = 1
+  LibWin.SystemParametersInfoW(0x1042_u32, 0_u32, pointerof(on).as(Void*), 0_u32) # SPI_GETCLIENTAREAANIMATION
+  on != 0
+end
+
 # The program's icon in the title bar and the taskbar.
 pub def set_icon(win : Window, ico : String) : Nil
   scale = LibWin.GetDpiForWindow(win.handle) / 96_f32

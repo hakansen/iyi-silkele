@@ -12,6 +12,7 @@ import github.com/tuntii/kilim/kilim/widget::{Widget, Context}
 import app/about::{VERSION, SITE, REPO, IYI, KILIM, WINLOOK}
 import app/github_button::{GithubButton}
 import app/live_panel::{LivePanel}
+import app/move_strip::{MoveStrip}
 import app/project_list::{ProjectList}
 import app/recycle::{Moved}
 import app/report::{report}
@@ -59,6 +60,7 @@ pub class Screen
   property ui : Context? = nil
   getter list : ProjectList = ProjectList.new
   getter panel : LivePanel = LivePanel.new
+  getter strip : MoveStrip = MoveStrip.new
   getter search : SearchBox
   getter status : Label
   getter picked : Label
@@ -115,6 +117,7 @@ pub class Screen
     left = Kilim.column([
       Kilim.row(filters, spacing: 4, style: "padding 0 10 8 10"),
       Kilim.scroll(@list),
+      @strip,
       Kilim.row([Kilim.row(sizing: Kilim.fill), @picked, @move_button] of Widget, spacing: 12, classes: "action-bar"),
     ] of Widget, sizing: Kilim.fill)
     bar = [@status, Kilim.row(sizing: Kilim.fill)] of Widget
@@ -174,6 +177,7 @@ pub class Screen
     return if list.empty? || !@busy.empty?
     @kept = [] of String
     @moved_now = 0_i64
+    @strip.begin(list)
     begin_job("Taşınıyor", Job.new("", list))
   end
 
@@ -199,6 +203,7 @@ pub class Screen
   end
 
   def heard_moved(f : Found, m : Moved) : Nil
+    @strip.next
     case m
     when Moved::Done, Moved::Changed
       @all = @all.reject { |x| x.path == f.path }
@@ -219,6 +224,7 @@ pub class Screen
     @busy = ""
     apply
     @panel.finish if was == "Taranıyor"
+    @strip.finish if was == "Taşınıyor"
     return unless ui = @ui
     if was == "Taşınıyor" && @moved_now > 0
       Kilim.toast(ui, "#{size_text(@moved_now)} Geri Dönüşüm Kutusu'na taşındı", "Kutuyu aç", close_text: "Kapat") { open(BIN) }

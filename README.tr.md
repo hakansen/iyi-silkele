@@ -8,6 +8,10 @@ Eski projelerde kalan `node_modules`, `target`, `bin` gibi klasörleri bulup Ger
 
 ![Silkele, örnek projelerle](docs/main.tr.jpg)
 
+## İndirme
+
+`Silkele.exe` dosyası [Releases](https://github.com/hakansen/iyi-silkele/releases/latest) sayfasında, 64 bit Windows 10 ve 11 için. Kurulumu yok. Kod imzası olmadığı için SmartScreen ilk açılışta uyarabilir: **Ek bilgi > Yine de çalıştır**. İndirdiğin dosyayı yanındaki `SHA256SUMS.txt` ile karşılaştırabilirsin.
+
 ## Kullanım
 
 - **Klasör ya da disk seç** ile taranacak yeri göster. Alt klasörlere de bakılır.

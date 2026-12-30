@@ -8,6 +8,10 @@ A Windows program that finds the `node_modules`, `target`, `bin` and similar fol
 
 ![Silkele with sample projects](docs/main.jpg)
 
+## Download
+
+`Silkele.exe` is on the [Releases](https://github.com/hakansen/iyi-silkele/releases/latest) page, for 64-bit Windows 10 and 11. There is no installer. It is not code-signed, so SmartScreen may warn you the first time: **More info > Run anyway**. `SHA256SUMS.txt` beside it is for checking the download.
+
 ## Use
 
 - **Choose a folder or drive** picks a folder or a drive. Folders below it are looked through too.
